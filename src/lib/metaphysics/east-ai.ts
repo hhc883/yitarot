@@ -2,6 +2,16 @@ import { BaZiCalculationResult } from './bazi';
 import { IChingReading } from './iching';
 import { getActiveLiuYaoSkill } from './skills/registry';
 import { streamLLM } from '@/lib/llm/adapter';
+import { discardReadingModelCompletion } from '@/lib/llm/reading-usage';
+import {
+  buildBaziEvidenceBundle,
+  buildBaziSelectionMessages,
+  normalizeBaziFocus,
+  normalizeBaziLang,
+  renderBaziEvidenceReport,
+  renderLocalBaziFallback,
+  validateBaziEvidenceSelection,
+} from './bazi-evidence';
 import { retrieveKnowledge } from '@/lib/kb/retriever';
 import { buildKnowledgeBlock, buildHexSnapshot, buildLiuYaoSystem } from '@/lib/kb/context-builder';
 import { buildImagerySnapshot } from '@/lib/kb/concepts';
@@ -452,34 +462,107 @@ export async function* streamLiuYaoReading(
   }
 }
 
+const BAZI_SELECTION_MAX_CHARS = 2000;
+
 /**
- * 八字命理流式输出适配器
+ * 八字命理流式输出适配器（模型仅筛选已核验盘面证据 ID，全文由服务端确定性渲染）
  */
 export async function* streamBaziReading(data: BaZiCalculationResult, req: BaziAiRequest): AsyncGenerator<string, void, unknown> {
-  const isEn = req.lang === 'en';
-  const bundle = retrieveBaziKnowledge(data, req.focusArea);
-  const userPrompt = buildBaziPrompt(data, req);
-  const systemInstruction = isEn
-    ? `You are a master of classical Zi Ping BaZi metaphysics grounded in canonical texts (Qiong Tong Bao Jian, Zi Ping Zhen Quan, Di Tian Sui, Yuan Hai Zi Ping).\n\n${EAST_REFERENCE_RULES_EN}\n\n${EAST_OUTPUT_CONTRACT_EN}\n\n${bundle.block}`
-    : `你是一位精通《穷通宝鉴》《子平真栓》《滴天髓》《渊海子平》的正统子平八字命理宗师（YiTatro 全息推演架构）。\n\n${EAST_REFERENCE_RULES_ZH}\n\n${EAST_OUTPUT_CONTRACT_ZH}\n\n${bundle.block}`;
+  const focus = normalizeBaziFocus(req.focusArea);
+  const lang = normalizeBaziLang(req.lang);
+  const evidenceBundle = buildBaziEvidenceBundle(data);
+  const { systemInstruction, userPrompt } = buildBaziSelectionMessages(evidenceBundle, focus, lang);
+
+  let rawSelection = '';
+  let overLimit = false;
+  let selectionValid = false;
+  let selectedRefs: string[] = [];
 
   try {
-    yield* streamLLM({
+    for await (const chunk of streamLLM({
       systemInstruction,
       messages: [{ role: 'user', content: userPrompt }],
-      maxContextChars: 24000,
-    });
-    return;
+      temperature: 0.1,
+      maxContextChars: 12000,
+    })) {
+      if (rawSelection.length + chunk.length > BAZI_SELECTION_MAX_CHARS) {
+        overLimit = true;
+        break;
+      }
+      rawSelection += chunk;
+    }
+
+    if (overLimit) {
+      discardReadingModelCompletion();
+    } else {
+      const validation = validateBaziEvidenceSelection(rawSelection, evidenceBundle.idSet);
+      if (validation.ok) {
+        selectionValid = true;
+        selectedRefs = validation.refs;
+      } else {
+        discardReadingModelCompletion();
+      }
+    }
   } catch (err) {
-    console.warn('大模型（DeepSeek/Gemini）调用受限，平滑切换至内置八字命理引擎:', err);
+    discardReadingModelCompletion();
+    console.warn('八字证据筛选模型调用受限，切换本地确定性循证降级报告:', err);
   }
 
-  // 本地专家引擎流式输出
-  const fullText = generateLocalBaziReport(data, req.lang, bundle);
-  const parts = fullText.split(/(?<=\n|。|！|？|：|；|\*\*)/);
-  for (const p of parts) {
-    yield p;
-    await new Promise(r => setTimeout(r, 20));
+  const baseReport = selectionValid
+    ? renderBaziEvidenceReport(data, {
+        lang,
+        focusArea: focus,
+        selectedRefs,
+        mode: 'ai-selected',
+        bundle: evidenceBundle,
+      })
+    : renderLocalBaziFallback(data, {
+        lang,
+        focusArea: focus,
+      });
+
+  const canonBundle = retrieveBaziKnowledge(data, focus);
+  const topRefs = canonBundle.hits.slice(0, 3);
+  const sourcesSection =
+    topRefs.length > 0
+      ? lang === 'en'
+        ? `\n\n---\n\n### 5. Canonical Reference Sources\n${topRefs
+            .map(
+              (h) =>
+                `- **[${h.ref}] ${h.entry.source.book} · ${h.entry.source.chapter}**`
+            )
+            .join('\n')}`
+        : `\n\n---\n\n### 五、经典文献参考来源\n${topRefs
+            .map(
+              (h) =>
+                `- **[${h.ref}]《${h.entry.source.book}·${h.entry.source.chapter}》**：${h.entry.text}`
+            )
+            .join('\n')}`
+      : '';
+
+  const past = analyzeBaziPastEvents(data);
+  const timelineHeadingNum = topRefs.length > 0 ? (lang === 'en' ? '6' : '六') : lang === 'en' ? '5' : '五';
+  const timelineItems =
+    past.keyPastEvents.length > 0
+      ? past.keyPastEvents
+          .map((e) =>
+            lang === 'en'
+              ? `- **${e.year} (Age ${e.age}, ${e.liuNianGanZhi} / ${e.daYunGanZhi})** — Triggers: ${e.triggers.join(', ')} *(candidate for review)*`
+              : `- **${e.year} 年（${e.age} 岁 · ${e.liuNianGanZhi}年 / ${e.daYunGanZhi}运）** — 盘面触发：${e.triggers.join('、')} *（待核验候选）*`
+          )
+          .join('\n')
+      : lang === 'en'
+        ? '- No major branch-clash trigger years flagged in the computed DaYun/annual sequence.'
+        : '- 已行大运流年序列中未检出显著地支冲克触发节点。';
+
+  const timelineSection =
+    lang === 'en'
+      ? `\n\n---\n\n### ${timelineHeadingNum}. Chart-Trigger Timeline (Candidates for Review)\nThe following past annual trigger nodes are derived from chart/DaYun branch interactions and listed strictly as **candidates for your review** (not confirmed or speculative events):\n${timelineItems}`
+      : `\n\n---\n\n### ${timelineHeadingNum}、盘面岁运触发时间线（待核验候选节点）\n以下过往流年由原局与大运干支冲合规则计算得出，仅作**待您对照核验的候选节点**（非既定或臆测事件）：\n${timelineItems}`;
+
+  const fullReport = `${baseReport}${sourcesSection}${timelineSection}`;
+  if (fullReport) {
+    yield fullReport;
   }
 }
 

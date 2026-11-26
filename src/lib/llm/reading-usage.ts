@@ -37,6 +37,16 @@ export function markReadingModelComplete(): void {
   }
 }
 
+/**
+ * Clears provider completion when model output fails validation or falls back locally.
+ */
+export function discardReadingModelCompletion(): void {
+  const ctx = readingUsageStorage.getStore();
+  if (ctx) {
+    ctx.providerCompleted = false;
+  }
+}
+
 export interface ReadingUsageTracker {
   track(chunks: AsyncIterable<string>): AsyncGenerator<string>;
   complete(): void;

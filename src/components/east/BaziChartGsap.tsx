@@ -14,6 +14,7 @@ import {
   SHISHEN_SHORT
 } from '@/lib/metaphysics/bazi';
 import { parseBaziBirthInput, type BaziBirthInput } from '@/lib/metaphysics/bazi-input';
+import { renderLocalBaziFallback } from '@/lib/metaphysics/bazi-evidence';
 import { Sparkles, Compass } from 'lucide-react';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
 import { MarkdownView } from '@/components/common/MarkdownView';
@@ -409,60 +410,11 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         return;
       }
 
-      // 降级使用本地专家推演
-      const dm = resultSnapshot.dayMaster;
-      const dominant = resultSnapshot.fiveElements.reduce((prev, curr) =>
-        curr.percentage > prev.percentage ? curr : prev
-      );
-      const lacking = resultSnapshot.fiveElements.reduce((prev, curr) =>
-        curr.percentage < prev.percentage ? curr : prev
-      );
-
-      const report = isEn
-        ? `### 🌟 Day Master Essence & Archetype
-Your Day Pillar Heavenly Stem is **【${dm.nameEn}】**, classically revered as the archetype of “${dm.archetypeEn}”.
-${dm.essenceEn}
-Possesses balanced composure and disciplined resolve. When supported by lunar timing and resource stems, this chart indicates acute strategic foresight and durable leadership capacity.
-
----
-
-### ✦ Five Elements Balance & Constitutional Dynamics
-In your natal chart, **【${dominant.element}】** energy holds dominant strength (~${dominant.percentage}%), while **【${lacking.element}】** remains relatively latent.
-- **Dynamic Interaction**: Robust Wood shaped by Metal becomes a Pillar; vigorous Fire tempered by Water creates lasting equilibrium.
-- **Harmony Guidance**: ${resultSnapshot.elementRecommendationsEn}
-
----
-
-### ✦ Career Trajectory & Natural Genius
-${dm.cosmicAdviceEn}
-Thrives in environments requiring high intellectual barrier to entry, long-term architectural planning, and durable craftsmanship over high-frequency speculation.
-
----
-
-### 🧭 Cosmic Guidance & Action Maxims
-> *“The wise understand cosmic timing and navigate life with composed serenity. Cultivate your innate gifts and act in alignment with natural momentum to build enduring success.”*`
-        : `### 🌟 原局元神与性格底色
-你的日柱天干为**【${dm.nameZh}】**，古典命理中被称为“${dm.archetypeZh}”。
-${dm.essenceZh}
-此格人性格端正，行事有度。若得月令印绶扶持，更主聪颖博学，具有深远的战略眼光。
-
----
-
-### ✦ 五行能量生克与格局调候
-原局中，你的五行以**【${dominant.elementZh}】**气场最为旺盛（占比约 ${dominant.percentage}%），而**【${lacking.elementZh}】**能量相对潜藏。
-- **生克机理**：强木得金，方成栋梁；火旺遇水，既济功成。
-- **调候建议**：宜在日常决策与家居色彩中注重调和，让气场环环相生。
-
----
-
-### ✦ 事业发展与天赋赛道
-${dm.cosmicAdviceZh}
-适合在需要战略规划、文化教育或核心专业壁垒的领域深耕，避免从事朝令夕改的高频投机。
-
----
-
-### 🧭 后天补运与破局箴言
-> *“君子知命而不惑，居易以俟命。善用自身的天赋禀赋，顺势而为，自能开疆拓土。”*`;
+      // 降级使用本地确定性循证报告
+      const report = renderLocalBaziFallback(resultSnapshot, {
+        lang: isEn ? 'en' : 'zh',
+        focusArea: 'general',
+      });
 
       await new Promise<void>((resolve) => {
         let index = 0;
@@ -1114,7 +1066,7 @@ ${dm.cosmicAdviceZh}
               AI Analysis
             </span>
             <h3 className="font-serif text-[18px] sm:text-[20px] font-normal text-[#171717] mt-1.5">
-              {isEn ? 'AI BaZi Holographic Insight' : 'AI 命理全息洞察报告'}
+              {isEn ? 'AI BaZi Evidence-Based Insight' : 'AI 八字循证洞察报告'}
             </h3>
           </div>
 
@@ -1136,8 +1088,8 @@ ${dm.cosmicAdviceZh}
               <Sparkles className="w-3.5 h-3.5 text-white" />
               <span>
                 {isEn
-                  ? (isGeneratingAi ? 'Analyzing BaZi Stems & Branches...' : 'Generate Full AI Reading')
-                  : (isGeneratingAi ? 'AI 正在推演干支生克...' : '生成专属 AI 全息解读')}
+                  ? (isGeneratingAi ? 'Verifying Chart Evidence...' : 'Generate Evidence-Based Reading')
+                  : (isGeneratingAi ? 'AI 正在核验盘面证据...' : '生成循证八字解读')}
               </span>
             </button>
           </div>
@@ -1166,8 +1118,8 @@ ${dm.cosmicAdviceZh}
         ) : (
           <div className="py-8 text-center text-[13px] text-[#52525B] border-t border-[#E4E4E7]">
             {isEn
-              ? 'Click the button above to generate AI insights covering career trajectory, wealth affinity, romance harmony, and constitutional balance.'
-              : '点击上方按钮，让 AI 依据你八字的十神与五行原局，生成事业、财富、姻缘与开运指导。'}
+              ? 'Click the button above to generate an evidence-grounded BaZi report based on your verified chart pillars, Ten Gods, and surface Five Elements.'
+              : '点击上方按钮，依据已核验的四柱干支、十神与表层五行事实，生成循证八字解读报告。'}
           </div>
         )}
       </div>
