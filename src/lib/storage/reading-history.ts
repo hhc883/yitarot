@@ -1,8 +1,10 @@
 'use client';
 
+import type { IChingReading } from '@/lib/metaphysics/iching';
+
 export interface SavedReading {
   id: string;
-  type: 'tarot' | 'liuyao' | 'bazi';
+  type: 'tarot' | 'liuyao' | 'liuyao_vision' | 'bazi' | 'meihua' | 'qimen' | 'liuren' | 'ziwei';
   title: string;
   question?: string;
   timestamp: string;
@@ -10,8 +12,11 @@ export interface SavedReading {
   fullContent: string;
   cards?: Array<{ name: string; position: string; isReversed: boolean }>;
   hexagram?: { primary: string; transformed?: string };
+  liuyaoReading?: IChingReading;
   chatHistory?: Array<{ role: 'user' | 'assistant'; text: string; timestamp?: string }>;
 }
+
+export type ReadingCaseDraft = Omit<SavedReading, 'id' | 'timestamp'>;
 
 const STORAGE_KEY = 'yitarot:saved_readings';
 const MAX_SAVED = 30;
@@ -31,43 +36,31 @@ export function getSavedReadings(): SavedReading[] {
 
 /** 保存或更新一条测算会话记录 */
 export function saveReading(
-  reading: Omit<SavedReading, 'id' | 'timestamp'> & { id?: string }
+  reading: ReadingCaseDraft & { id?: string }
 ): SavedReading {
   if (typeof window === 'undefined') {
-    return {
-      ...reading,
-      id: reading.id || String(Date.now()),
-      timestamp: new Date().toISOString()
-    };
+    throw new Error('localStorage is unavailable');
   }
 
-  try {
-    const list = getSavedReadings();
-    const existingIdx = reading.id ? list.findIndex(r => r.id === reading.id) : -1;
+  const list = getSavedReadings();
+  const existingIdx = reading.id ? list.findIndex(r => r.id === reading.id) : -1;
 
-    const entry: SavedReading = {
-      ...reading,
-      id: reading.id || `reading_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      timestamp: existingIdx >= 0 ? list[existingIdx].timestamp : new Date().toISOString()
-    };
+  const entry: SavedReading = {
+    ...reading,
+    id: reading.id || `reading_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: existingIdx >= 0 ? list[existingIdx].timestamp : new Date().toISOString()
+  };
 
-    let updated: SavedReading[];
-    if (existingIdx >= 0) {
-      updated = [...list];
-      updated[existingIdx] = entry;
-    } else {
-      updated = [entry, ...list].slice(0, MAX_SAVED);
-    }
-
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    return entry;
-  } catch {
-    return {
-      ...reading,
-      id: reading.id || String(Date.now()),
-      timestamp: new Date().toISOString()
-    };
+  let updated: SavedReading[];
+  if (existingIdx >= 0) {
+    updated = [...list];
+    updated[existingIdx] = entry;
+  } else {
+    updated = [entry, ...list].slice(0, MAX_SAVED);
   }
+
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  return entry;
 }
 
 /** 删除单条历史记录 */

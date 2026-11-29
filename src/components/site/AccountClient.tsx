@@ -30,6 +30,29 @@ const KIND_LABELS: Record<string, [string, string]> = {
   expire: ['积分过期', 'Expired']
 };
 
+const CASE_TYPE_LABELS: Record<SavedReading['type'], { zh: string; en: string }> = {
+  tarot: { zh: '塔罗牌阵', en: 'Tarot' },
+  liuyao: { zh: '纳甲六爻', en: 'I Ching' },
+  liuyao_vision: { zh: '识图六爻', en: 'Vision I Ching' },
+  bazi: { zh: '八字命理', en: 'BaZi' },
+  meihua: { zh: '梅花易数', en: 'Meihua' },
+  qimen: { zh: '奇门遁甲', en: 'Qimen' },
+  liuren: { zh: '大六壬', en: 'Liu Ren' },
+  ziwei: { zh: '紫微斗数', en: 'Zi Wei' }
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getCaseRoute(item: SavedReading, lang: string): string | null {
+  if (item.type === 'tarot' && item.cards?.length) {
+    return `/${lang}/reading?session_id=${encodeURIComponent(item.id)}`;
+  }
+  if (item.type === 'liuyao' && (item.liuyaoReading || UUID_RE.test(item.id))) {
+    return `/${lang}/east/liuyao?session_id=${encodeURIComponent(item.id)}`;
+  }
+  return null;
+}
+
 function formatDateTime(iso: string): string {
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -356,17 +379,17 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
         ) : null}
       </div>
 
-      {/* 测算与会话档案 */}
+      {/* 我的案例 */}
       <div className="mkt-rise mkt-rise-3 mt-12">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-[16px] font-semibold text-ink">
-              {isEn ? 'Saved readings & conversations' : '测算与会话档案'}
+              {isEn ? 'My cases' : '我的案例'}
             </h2>
             <p className="mt-1 text-[12.5px] text-whisper">
               {isEn
-                ? 'Review your past I Ching, Tarot, and BaZi interpretations and follow-up dialogues.'
-                : '回顾你过往的六爻、塔罗与八字推演报告及追问问答。'}
+                ? 'Review your saved Tarot, I Ching, BaZi, and Eastern divination cases.'
+                : '回顾你手动保存的塔罗、六爻、八字与东方术数推演案例。'}
             </p>
           </div>
           <span className="text-[12px] font-mono text-soft tabular-nums">
@@ -378,20 +401,22 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
           {savedReadings.length === 0 ? (
             <div className="py-10 text-center text-[13px] text-whisper">
               <BookOpen className="mx-auto mb-2 h-5 w-5 text-whisper" />
-              <p>{isEn ? 'No saved divination dialogues yet. Start a reading to record.' : '暂无保存的测算对话。发起一次六爻或塔罗占卜后将自动在此归档。'}</p>
+              <p>{isEn ? 'No saved cases yet. Save a completed reading to view it here.' : '暂无保存的案例。完成测算后点击「保存案例」即可在此查看。'}</p>
             </div>
           ) : (
             <div className="divide-y divide-line">
               {savedReadings.map((item) => {
                 const isExpanded = expandedReadingId === item.id;
                 const isCopied = copiedId === item.id;
+                const typeLabel = CASE_TYPE_LABELS[item.type]?.[isEn ? 'en' : 'zh'] ?? item.type;
+                const caseRoute = getCaseRoute(item, lang);
                 return (
                   <div key={item.id} className="py-4.5 transition-colors">
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="inline-block rounded-full bg-mist px-2.5 py-0.5 text-[11px] font-medium text-ink">
-                            {item.type === 'liuyao' ? (isEn ? 'I Ching' : '纳甲六爻') : item.type === 'tarot' ? (isEn ? 'Tarot' : '塔罗牌阵') : (isEn ? 'BaZi' : '八字命理')}
+                            {typeLabel}
                           </span>
                           <h3 className="truncate font-serif text-[15px] font-medium text-ink">
                             {item.title}
@@ -408,20 +433,18 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-                        <Link
-                          href={
-                            item.type === 'liuyao'
-                              ? `/${lang}/east/liuyao?session_id=${encodeURIComponent(item.id)}`
-                              : item.type === 'tarot'
-                              ? `/${lang}/reading?session_id=${encodeURIComponent(item.id)}`
-                              : `/${lang}/east/bazi`
-                          }
-                          title={isEn ? 'Resume and continue follow-up' : '打开此卦例/牌例继续提问'}
-                          className="flex h-8 items-center gap-1 rounded-full border border-ink bg-ink text-white px-3 text-[12px] font-medium transition-opacity hover:opacity-85"
-                        >
-                          <MessageSquare className="h-3 w-3" />
-                          <span className="hidden sm:inline">{isEn ? 'Resume' : '继续提问'}</span>
-                        </Link>
+                        {caseRoute && (
+                          <Link
+                            href={caseRoute}
+                            title={isEn ? 'Resume and continue follow-up' : '打开此卦例/牌例继续提问'}
+                            className="flex h-8 items-center gap-1 rounded-full border border-ink bg-ink text-white px-3 text-[12px] font-medium transition-opacity hover:opacity-85"
+                          >
+                            <MessageSquare className="h-3 w-3" />
+                            <span className="hidden sm:inline">
+                              {isEn ? 'Resume' : '继续提问'}
+                            </span>
+                          </Link>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleCopySaved(item)}

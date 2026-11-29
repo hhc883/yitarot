@@ -8,7 +8,8 @@ import {
   IChingReading,
   tossCoins,
   buildReadingFromLines,
-  lookupHexagramByLines
+  lookupHexagramByLines,
+  normalizeIChingReading
 } from '@/lib/metaphysics/iching';
 import {
   getCurrentLiuYaoTimeInfo,
@@ -22,7 +23,12 @@ import { Sparkles, RotateCcw, CheckCircle2, Clock, Copy, Check, X } from 'lucide
 import { usePointsGate } from '@/components/site/PointsGateProvider';
 import { LiuYaoFollowUpWidget } from './LiuYaoFollowUpWidget';
 import { MarkdownView } from '@/components/common/MarkdownView';
-import { saveReading, getSavedReadings } from '@/lib/storage/reading-history';
+import { getSavedReadings, type SavedReading } from '@/lib/storage/reading-history';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isRemoteUuid(id: string): boolean {
+  return UUID_REGEX.test(id);
+}
 
 gsap.registerPlugin(useGSAP);
 
@@ -52,8 +58,10 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
   const [timeInfo, setTimeInfo] = useState<LiuYaoTimeInfo | null>(() => getCurrentLiuYaoTimeInfo());
   const [aiReport, setAiReport] = useState<string>('');
   const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
+  const [isReportReady, setIsReportReady] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
   const [sessionId, setSessionId] = useState<string>('');
+  const [savedCaseId, setSavedCaseId] = useState<string | undefined>(undefined);
   const [restoredMessages, setRestoredMessages] = useState<Array<{ id: string; role: 'user' | 'assistant'; content: string; timestamp: string }>>([]);
   const pointsGate = usePointsGate();
 
@@ -97,7 +105,9 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
     setTimeInfo(tInfo);
     setReading(finalReading);
     setAiReport('');
+    setIsReportReady(false);
     setSessionId('');
+    setSavedCaseId(undefined);
     setRestoredMessages([]);
     const upperBits = builtLines.slice(3, 6).map((l) => (l.isYang ? 1 : 0));
     const lowerBits = builtLines.slice(0, 3).map((l) => (l.isYang ? 1 : 0));
@@ -168,76 +178,112 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // 自动将六爻卦象与 AI 解卦存入本地档案
-  useEffect(() => {
-    if (aiReport && !isGeneratingAi && reading) {
-      saveReading({
-        type: 'liuyao',
-        title: isEn
-          ? `【${reading.primaryHexagram.nameEn}】I Ching Reading`
-          : `【${reading.primaryHexagram.nameZh}】六爻神谕`,
-        question,
-        summary: aiReport.slice(0, 140) + '...',
-        fullContent: aiReport,
-        hexagram: {
-          primary: isEn ? reading.primaryHexagram.nameEn : reading.primaryHexagram.nameZh,
-          transformed: reading.transformedHexagram
-            ? (isEn ? reading.transformedHexagram.nameEn : reading.transformedHexagram.nameZh)
-            : undefined
-        }
-      });
-    }
-  }, [aiReport, isGeneratingAi, reading, question, isEn]);
-
-  // 历史卦例回访入口：支持 ?session_id=xxx 直接恢复全盘卦象、深度解卦与追问历史，继续互动
+  // 历史卦例回访入口：支持 ?session_id=xxx 区分本地档案 ID 与历史云端 UUID 恢复全盘卦象、深度解卦与追问历史
   useEffect(() => {
     const rawSessionId = new URLSearchParams(window.location.search).get('session_id');
     if (!rawSessionId) return;
 
-    // 1. 优先尝试从云端加载
+    const restoreLocalCase = (targetId: string) => {
+      const localList = getSavedReadings();
+      const found = localList.find(r => r.id === targetId);
+      if (!found) return false;
+
+      setSavedCaseId(found.id);
+      setSessionId('');
+      if (found.question) setQuestion(found.question);
+
+      let localReading = (found as SavedReading & { liuyaoReading?: IChingReading }).liuyaoReading;
+      if (localReading) {
+        if (Array.isArray(localReading.lines)) {
+          setLines(localReading.lines);
+          setCurrentLine(localReading.lines.length);
+          if (localReading.lines.length === 6 && !localReading.najia) {
+            try {
+              localReading = normalizeIChingReading(localReading);
+            } catch {
+              // keep original localReading
+            }
+          }
+        }
+        setReading(localReading);
+        if (localReading.najia?.timeInfo) {
+          setTimeInfo(localReading.najia.timeInfo);
+        }
+      }
+
+      if (found.fullContent) {
+        setAiReport(found.fullContent);
+      }
+      setIsReportReady(
+        Boolean(found.fullContent?.trim() || (found.chatHistory && found.chatHistory.length > 0))
+      );
+
+      if (found.chatHistory) {
+        setRestoredMessages(
+          found.chatHistory.map((m, idx) => ({
+            id: String(idx),
+            role: m.role,
+            content: m.text,
+            timestamp: m.timestamp || ''
+          }))
+        );
+      }
+      return true;
+    };
+
+    // 1. 本地非 UUID 档案直接从 localStorage 恢复，不发起云端请求
+    if (!isRemoteUuid(rawSessionId)) {
+      restoreLocalCase(rawSessionId);
+      return;
+    }
+
+    // 2. 远端 UUID 优先从历史云端只读加载，支持再另存为本地副本
     fetch(`/api/east/liuyao/sessions?id=${encodeURIComponent(rawSessionId)}`)
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (data?.session) {
           setSessionId(data.session.id);
+          setSavedCaseId(undefined);
           if (data.session.question) setQuestion(data.session.question);
+          let restoredReport = typeof data.session.ai_report === 'string' ? data.session.ai_report : '';
           if (data.session.reading_snapshot) {
-            const snap = data.session.reading_snapshot;
-            setReading(snap);
+            let snap = data.session.reading_snapshot;
             if (snap.lines && Array.isArray(snap.lines)) {
               setLines(snap.lines);
-              setCurrentLine(6);
+              setCurrentLine(snap.lines.length);
+              if (snap.lines.length === 6 && !snap.najia) {
+                try {
+                  snap = normalizeIChingReading(snap);
+                } catch {
+                  // keep original snap
+                }
+              }
             }
-            if (snap.ai_report) {
-              setAiReport(snap.ai_report);
+            setReading(snap);
+            if (snap.najia?.timeInfo) {
+              setTimeInfo(snap.najia.timeInfo);
+            }
+            if (typeof snap.ai_report === 'string' && snap.ai_report) {
+              restoredReport = snap.ai_report;
             }
           }
-          if (data.messages && Array.isArray(data.messages)) {
+          if (restoredReport) {
+            setAiReport(restoredReport);
+          }
+          const hasRestoredMessages = Array.isArray(data.messages) && data.messages.length > 0;
+          if (hasRestoredMessages) {
             setRestoredMessages(data.messages);
           }
+          setIsReportReady(Boolean(restoredReport.trim() || hasRestoredMessages));
           return;
         }
 
-        // 2. 本地档案兜底恢复
-        const localList = getSavedReadings();
-        const found = localList.find(r => r.id === rawSessionId);
-        if (found) {
-          setSessionId(found.id);
-          if (found.question) setQuestion(found.question);
-          if (found.fullContent) setAiReport(found.fullContent);
-          if (found.chatHistory) {
-            setRestoredMessages(
-              found.chatHistory.map((m, idx) => ({
-                id: String(idx),
-                role: m.role,
-                content: m.text,
-                timestamp: m.timestamp || ''
-              }))
-            );
-          }
-        }
+        // 3. 云端未命中时尝试本地档案兜底恢复
+        restoreLocalCase(rawSessionId);
       })
-      .catch(() => {});
+      .catch(() => {
+        restoreLocalCase(rawSessionId);
+      });
   }, []);
 
   // 验收 / 复现入口：支持 ?lines=101011（0/1 阴阳）或 ?lines=978678（6=老阴, 7=少阳, 8=少阴, 9=老阳）
@@ -302,6 +348,11 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
       setDisplayCoins(presetLines[0].coins);
       setCurrentLine(6);
       setReading(presetReading);
+      setAiReport('');
+      setIsReportReady(false);
+      setSessionId('');
+      setSavedCaseId(undefined);
+      setRestoredMessages([]);
       onReadingReady?.(presetReading);
     }, 0);
 
@@ -348,6 +399,11 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
           const curTime = timeInfo || getCurrentLiuYaoTimeInfo();
           const completeReading: IChingReading = buildReadingFromLines(updatedLines, curTime);
           setReading(completeReading);
+          setAiReport('');
+          setIsReportReady(false);
+          setSessionId('');
+          setSavedCaseId(undefined);
+          setRestoredMessages([]);
           if (onReadingReady) onReadingReady(completeReading);
         }
       }
@@ -388,6 +444,10 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
     setLines([]);
     setReading(null);
     setAiReport('');
+    setIsReportReady(false);
+    setSessionId('');
+    setSavedCaseId(undefined);
+    setRestoredMessages([]);
     setDisplayCoins([3, 3, 2]);
     setTimeInfo(getCurrentLiuYaoTimeInfo());
   };
@@ -404,7 +464,11 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
     }
 
     setIsGeneratingAi(true);
+    setIsReportReady(false);
     setAiReport('');
+    setSessionId('');
+    setSavedCaseId(undefined);
+    setRestoredMessages([]);
 
     try {
       const response = await fetch('/api/east/liuyao', {
@@ -422,6 +486,31 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let receivedText = '';
+        let streamDone = false;
+
+        const processEvent = (ev: string) => {
+          const line = ev.trim();
+          if (!line.startsWith('data: ')) return;
+          const data = line.slice(6).trim();
+          if (data === '[DONE]') {
+            streamDone = true;
+            return;
+          }
+          let parsed: { text?: string; error?: string } | null = null;
+          try {
+            parsed = JSON.parse(data);
+          } catch {
+            // Ignore parse errors for keep-alive comments
+          }
+          if (parsed?.error) {
+            throw new Error(parsed.error);
+          }
+          if (parsed?.text) {
+            receivedText += parsed.text;
+            setAiReport(prev => prev + parsed!.text);
+          }
+        };
 
         while (true) {
           const { done, value } = await reader.read();
@@ -432,23 +521,19 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
           buffer = events.pop() || '';
 
           for (const ev of events) {
-            const line = ev.trim();
-            if (line.startsWith('data: ')) {
-              const data = line.slice(6);
-              if (data === '[DONE]') continue;
-              try {
-                const parsed = JSON.parse(data);
-                if (parsed.text) {
-                  setAiReport(prev => prev + parsed.text);
-                }
-                if (parsed.session_id) {
-                  setSessionId(parsed.session_id);
-                }
-              } catch {
-                // Ignore parse errors for keep-alive comments
-              }
-            }
+            processEvent(ev);
           }
+        }
+
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const ev of buffer.split('\n\n')) {
+            processEvent(ev);
+          }
+        }
+
+        if (streamDone && receivedText.trim().length > 0) {
+          setIsReportReady(true);
         }
       } else {
         throw new Error('API unavailable');
@@ -1158,18 +1243,23 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
             </div>
           </div>
 
-          {aiReport ? (
+          {aiReport || restoredMessages.length > 0 ? (
             <div className="space-y-6">
-              <MarkdownView
-                content={aiReport}
-                className="text-xs sm:text-[13.5px] leading-relaxed text-[#171717] animate-in fade-in"
-              />
+              {aiReport && (
+                <MarkdownView
+                  content={aiReport}
+                  className="text-xs sm:text-[13.5px] leading-relaxed text-[#171717] animate-in fade-in"
+                />
+              )}
 
               {/* 针对当前卦象的 2 积分多轮追问组件 */}
               <LiuYaoFollowUpWidget
                 reading={reading}
                 initialQuestion={question}
-                sessionId={sessionId}
+                firstReport={aiReport}
+                isReportReady={isReportReady}
+                savedCaseId={savedCaseId}
+                sessionId={sessionId || undefined}
                 initialMessages={restoredMessages}
                 lang={lang === 'en' ? 'en' : 'zh'}
               />

@@ -2,7 +2,6 @@ import { NextRequest } from 'next/server';
 import { streamLiuYaoReading, LiuYaoAiRequest } from '@/lib/metaphysics/east-ai';
 import { normalizeIChingReading } from '@/lib/metaphysics/iching';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
-import { createSupabaseServerClient, getSupabaseUser } from '@/lib/supabase/server';
 import { auditLiuYaoReport } from '@/lib/kb/guard';
 import type { KnowledgeBundle } from '@/lib/kb/types';
 
@@ -51,7 +50,6 @@ export async function POST(req: NextRequest) {
           }
 
           // 流结束后审计
-          let auditResult: unknown = null;
           if (bundle) {
             const audit = auditLiuYaoReport(fullReportText, {
               allowedRefs: bundle.hits.map(h => h.ref),
@@ -61,36 +59,6 @@ export async function POST(req: NextRequest) {
             if (!audit.ok) {
               console.warn('[liuyao-guard]', audit.issues);
             }
-            auditResult = audit;
-          }
-
-          // 自动将 AI 解卦与卦象快照持久化到用户的个人账号（Supabase liuyao_sessions）
-          try {
-            const user = await getSupabaseUser();
-            if (user) {
-              const supabase = await createSupabaseServerClient();
-              const { data: sessionData, error: sessionErr } = await supabase
-                .from('liuyao_sessions')
-                .insert({
-                  user_id: user.id,
-                  question: request.question,
-                  reading_snapshot: {
-                    ...request.reading,
-                    ai_report: fullReportText,
-                    audit: auditResult
-                  }
-                })
-                .select('id')
-                .maybeSingle();
-
-              if (!sessionErr && sessionData?.id) {
-                controller.enqueue(
-                  encoder.encode(`data: ${JSON.stringify({ session_id: sessionData.id })}\n\n`)
-                );
-              }
-            }
-          } catch (saveErr) {
-            console.warn('Auto-save liuyao_session to Supabase warning:', saveErr);
           }
 
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));

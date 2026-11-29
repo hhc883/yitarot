@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import { Sparkles, Copy, Check } from 'lucide-react';
+import { Sparkles, Copy, Check, AlertCircle } from 'lucide-react';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
 import { MarkdownView } from '@/components/common/MarkdownView';
+import { SaveCaseButton } from '@/components/common/SaveCaseButton';
 import type { EastChartKind } from '@/lib/metaphysics/east-ai';
+import type { ReadingCaseDraft } from '@/lib/storage/reading-history';
 
 interface EastAiReadingPanelProps {
   kind: EastChartKind;
@@ -38,6 +40,9 @@ function EastAiReadingPanelInner({
   const [aiReport, setAiReport] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [completedCase, setCompletedCase] = useState<ReadingCaseDraft | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reportKey, setReportKey] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -53,9 +58,35 @@ function EastAiReadingPanelInner({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const buildCaseDraft = (
+    reportText: string,
+    titleSnapshot: string,
+    questionSnapshot: string | undefined,
+    chartSummarySnapshot: string
+  ): ReadingCaseDraft => {
+    const summaryBlock = chartSummarySnapshot.trim();
+    const fullContent = summaryBlock
+      ? (isEn
+          ? `### Chart Summary\n\n${summaryBlock}\n\n### AI Interpretation\n\n${reportText}`
+          : `### 盘面摘要\n\n${summaryBlock}\n\n### AI 解盘报告\n\n${reportText}`)
+      : reportText;
+
+    return {
+      type: kind,
+      title: titleSnapshot,
+      question: questionSnapshot,
+      summary: reportText.slice(0, 140) + '...',
+      fullContent,
+    };
+  };
+
   const handleGenerate = async () => {
     const consumed = await pointsGate.consume(spendType);
     if (!consumed.ok) return;
+
+    const titleSnapshot = isEn ? titleEn : titleZh;
+    const questionSnapshot = question?.trim() || undefined;
+    const chartSummarySnapshot = chartSummary;
 
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -63,6 +94,8 @@ function EastAiReadingPanelInner({
 
     setIsGenerating(true);
     setAiReport('');
+    setCompletedCase(null);
+    setErrorMsg(null);
 
     try {
       const response = await fetch('/api/east/interpret', {
@@ -71,8 +104,8 @@ function EastAiReadingPanelInner({
         signal: controller.signal,
         body: JSON.stringify({
           kind,
-          question,
-          chartSummary,
+          question: questionSnapshot,
+          chartSummary: chartSummarySnapshot,
           localFallback,
           lang,
           points_ref: consumed.ref_id,
@@ -83,6 +116,9 @@ function EastAiReadingPanelInner({
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let accumulated = '';
+        let sawDone = false;
+        let streamError: string | null = null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -94,24 +130,53 @@ function EastAiReadingPanelInner({
           for (const line of lines) {
             if (line.startsWith('data: ')) {
               const dataStr = line.slice(6).trim();
-              if (dataStr === '[DONE]') break;
+              if (dataStr === '[DONE]') {
+                sawDone = true;
+                break;
+              }
+              let parsed: { text?: string; error?: string } | null = null;
               try {
-                const parsed = JSON.parse(dataStr);
-                if (parsed.text) {
-                  setAiReport((prev) => prev + parsed.text);
-                }
+                parsed = JSON.parse(dataStr);
               } catch {
                 // ignore partial SSE chunk
               }
+              if (parsed?.error) {
+                streamError = String(parsed.error);
+                break;
+              }
+              if (parsed?.text) {
+                accumulated += parsed.text;
+                setAiReport((prev) => prev + parsed.text);
+              }
             }
           }
+
+          if (streamError || sawDone) break;
         }
+
+        if (!controller.signal.aborted) {
+          if (streamError || !sawDone || accumulated.trim().length === 0) {
+            throw new Error(streamError || 'Incomplete AI reading stream');
+          }
+          setCompletedCase(
+            buildCaseDraft(accumulated, titleSnapshot, questionSnapshot, chartSummarySnapshot)
+          );
+          setReportKey((k) => k + 1);
+        }
+      } else if (!response.ok) {
+        setErrorMsg(isEn ? 'Failed to generate AI reading. Please retry.' : 'AI 解盘生成失败，请稍后重试。');
       }
     } catch (err) {
       if (controller.signal.aborted) return;
       console.error('East AI reading error:', err);
       if (localFallback) {
         setAiReport(localFallback);
+        setCompletedCase(
+          buildCaseDraft(localFallback, titleSnapshot, questionSnapshot, chartSummarySnapshot)
+        );
+        setReportKey((k) => k + 1);
+      } else {
+        setErrorMsg(isEn ? 'Failed to generate AI reading. Please retry.' : 'AI 解盘生成失败，请稍后重试。');
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -132,7 +197,10 @@ function EastAiReadingPanelInner({
           </h3>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {completedCase && !isGenerating && !errorMsg && (
+            <SaveCaseButton key={reportKey} reading={completedCase} lang={lang} />
+          )}
           {aiReport && (
             <button
               type="button"
@@ -158,6 +226,13 @@ function EastAiReadingPanelInner({
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="p-3 rounded-lg bg-red-50/50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {aiReport ? (
         <MarkdownView content={aiReport} className="text-xs sm:text-sm leading-relaxed text-zinc-800" />

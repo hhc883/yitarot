@@ -13,10 +13,27 @@ import { auditLiuYaoReport } from '@/lib/kb/guard';
 interface FollowUpRequest {
   question: string;
   reading: IChingReading;
+  first_report?: string;
   previous_messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
   session_id?: string;
   points_ref?: string;
   lang?: 'zh' | 'en';
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizeFirstReport(raw?: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.includes('【引用铁律】') ||
+    trimmed.includes('【输出契约】') ||
+    trimmed.includes('[Reference Rules]')
+  ) {
+    return '';
+  }
+  return trimmed.length > 8000 ? trimmed.slice(0, 8000) : trimmed;
 }
 
 function extractAnchor(report: string): string {
@@ -34,15 +51,18 @@ function extractAnchor(report: string): string {
   return report.length > 1200 ? report.slice(0, 1200) + '…' : report;
 }
 
-function sanitizeClientHistory(raw: Array<{ role?: string; content?: string }> = []): ConversationTurn[] {
+function sanitizeClientHistory(raw: unknown): ConversationTurn[] {
+  if (!Array.isArray(raw)) return [];
   const result: ConversationTurn[] = [];
   for (const m of raw) {
-    if (!m || typeof m.content !== 'string') continue;
-    const content = m.content.trim();
+    if (!m || typeof m !== 'object') continue;
+    const item = m as { role?: unknown; content?: unknown };
+    if (typeof item.content !== 'string') continue;
+    const content = item.content.trim();
     if (!content) continue;
-    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    if (item.role !== 'user' && item.role !== 'assistant') continue;
     if (
-      m.role === 'assistant' &&
+      item.role === 'assistant' &&
       (content.includes('【引用铁律】') ||
         content.includes('【输出契约】') ||
         content.includes('[Reference Rules]'))
@@ -50,7 +70,7 @@ function sanitizeClientHistory(raw: Array<{ role?: string; content?: string }> =
       continue;
     }
     const truncated = content.length > 1200 ? content.slice(0, 1200) + '…' : content;
-    result.push({ role: m.role, content: truncated });
+    result.push({ role: item.role, content: truncated });
   }
   return result.slice(-8);
 }
@@ -58,7 +78,7 @@ function sanitizeClientHistory(raw: Array<{ role?: string; content?: string }> =
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as FollowUpRequest;
-    const { question, reading: rawReading, previous_messages = [], session_id, points_ref, lang = 'zh' } = body;
+    const { question, reading: rawReading, first_report, previous_messages = [], session_id, points_ref, lang = 'zh' } = body;
 
     if (!question || !rawReading) {
       return new Response(JSON.stringify({ error: '缺少追问问题或卦象数据' }), {
@@ -77,10 +97,11 @@ export async function POST(req: NextRequest) {
     const p = reading.primaryHexagram;
     const t = reading.transformedHexagram;
 
-    // 3. 服务端取历史与首解锚点
+    // 3. 仅从可信历史云端会话只读查询首解系统锚点；客户端 first_report 不进入高权限系统提示词
     let anchor = '';
-    let history: ConversationTurn[] = [];
-    if (session_id) {
+    let history: ConversationTurn[] = sanitizeClientHistory(previous_messages);
+
+    if (session_id && UUID_REGEX.test(session_id)) {
       const user = await getSupabaseUser();
       if (user) {
         const supabase = await createSupabaseServerClient();
@@ -89,24 +110,31 @@ export async function POST(req: NextRequest) {
             .from('liuyao_sessions')
             .select('reading_snapshot')
             .eq('id', session_id)
+            .eq('user_id', user.id)
             .maybeSingle(),
-          supabase
-            .from('liuyao_messages')
-            .select('role,content')
-            .eq('session_id', session_id)
-            .order('created_at', { ascending: true })
-            .limit(40)
+          !history.length
+            ? supabase
+                .from('liuyao_messages')
+                .select('role,content')
+                .eq('session_id', session_id)
+                .eq('user_id', user.id)
+                .order('created_at', { ascending: true })
+                .limit(40)
+            : Promise.resolve({ data: null })
         ]);
         const snapshot = sessionRow?.reading_snapshot as { ai_report?: string } | null;
-        anchor = extractAnchor(snapshot?.ai_report ?? '');
-        history = (msgRows ?? []).filter(r => r.role === 'user' || r.role === 'assistant');
+        anchor = extractAnchor(sanitizeFirstReport(snapshot?.ai_report ?? ''));
+        if (!history.length) {
+          history = (msgRows ?? []).filter(r => r.role === 'user' || r.role === 'assistant');
+        }
       }
     }
 
-    // 4. 未登录/无 session：回退客户端历史，但必须清洗（最多 8 条、单条 ≤1200 字）
-    if (!history.length) {
-      history = sanitizeClientHistory(previous_messages);
-    }
+    // 4. 客户端传入的 first_report 仅经清洗截断后作为前置 assistant 对话历史传入，不写入 system anchor
+    const clientReportSummary = !anchor ? extractAnchor(sanitizeFirstReport(first_report)) : '';
+    const effectiveHistory: ConversationTurn[] = clientReportSummary
+      ? [{ role: 'assistant', content: clientReportSummary }, ...history]
+      : history;
 
     // 5. 知识库检索（与首解同一套）
     const bundle = retrieveKnowledge({
@@ -116,9 +144,9 @@ export async function POST(req: NextRequest) {
     });
     const { block } = buildKnowledgeBlock(bundle);
 
-    // 6. messages：服务端历史优先，客户端只在兜底时生效，预算 8000 字符
+    // 6. messages：预算 8000 字符
     const { messages: llmMessages } = buildFollowUpMessages({
-      history,
+      history: effectiveHistory,
       question,
       budgetChars: 8000
     });
@@ -174,20 +202,6 @@ export async function POST(req: NextRequest) {
             });
             if (!audit.ok) {
               console.warn('[liuyao-guard][follow-up]', audit.issues);
-            }
-          }
-
-          // 追问完成后，若存在 session_id，将问答异步归档保存
-          const user = await getSupabaseUser();
-          if (user && session_id) {
-            try {
-              const supabase = await createSupabaseServerClient();
-              await supabase.from('liuyao_messages').insert([
-                { session_id, user_id: user.id, role: 'user', content: question, points_spent: 2 },
-                { session_id, user_id: user.id, role: 'assistant', content: fullResponseText, points_spent: 0 }
-              ]);
-            } catch (dbErr) {
-              console.warn('追问消息持久化失败（不影响客户端结果展示）:', dbErr);
             }
           }
 

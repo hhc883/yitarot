@@ -1,13 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { DrawnCard } from '@/lib/tarot/deck';
 import { TarotReader } from '@/lib/tarot/readers';
 import { TarotCardView } from './TarotCardView';
-import { Share2, MessageCircle, Send, RotateCcw, Copy, Check, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Share2, MessageCircle, Send, RotateCcw, Copy, Check, AlertCircle } from 'lucide-react';
 import { ReaderAvatarIcon } from '@/components/icons/QiIcons';
 import { MarkdownView } from '@/components/common/MarkdownView';
-import { saveReading, getSavedReadings } from '@/lib/storage/reading-history';
+import { SaveCaseButton } from '@/components/common/SaveCaseButton';
+import { type ReadingCaseDraft } from '@/lib/storage/reading-history';
 
 interface ReadingResultProps {
   question: string;
@@ -15,6 +16,9 @@ interface ReadingResultProps {
   drawnCards: DrawnCard[];
   interpretationText: string;
   isStreaming: boolean;
+  reportComplete: boolean;
+  initialSavedId?: string;
+  initialChatHistory?: { role: 'user' | 'assistant'; text: string }[];
   onReset: () => void;
   onOpenShareModal: () => void;
   lang?: string;
@@ -26,6 +30,9 @@ export function ReadingResult({
   drawnCards,
   interpretationText,
   isStreaming,
+  reportComplete,
+  initialSavedId,
+  initialChatHistory,
   onReset,
   onOpenShareModal,
   lang = 'zh'
@@ -33,44 +40,11 @@ export function ReadingResult({
   const isEn = lang === 'en';
   const [copied, setCopied] = useState(false);
   const [followUpInput, setFollowUpInput] = useState('');
-  const [chatHistory, setChatHistory] = useState<{ role: 'user' | 'assistant'; text: string }[]>(() => {
-    if (typeof window === 'undefined') return [];
-    const rawSessionId = new URLSearchParams(window.location.search).get('session_id');
-    if (!rawSessionId) return [];
-    const list = getSavedReadings();
-    const found = list.find((r) => r.id === rawSessionId);
-    return found?.chatHistory && found.chatHistory.length > 0 ? found.chatHistory : [];
-  });
+  const [chatHistory, setChatHistory] = useState<{ role: 'user' | 'assistant'; text: string }[]>(
+    () => (initialChatHistory && initialChatHistory.length > 0 ? initialChatHistory : [])
+  );
   const [isAskingFollowUp, setIsAskingFollowUp] = useState(false);
-  const savedIdRef = React.useRef<string>('');
-
-  React.useEffect(() => {
-    const rawSessionId = new URLSearchParams(window.location.search).get('session_id');
-    if (rawSessionId) {
-      savedIdRef.current = rawSessionId;
-    }
-  }, []);
-
-  // 自动将本次解读与追问会话持久化保存到本地档案
-  React.useEffect(() => {
-    if (interpretationText && !isStreaming && !interpretationText.includes('网络波动')) {
-      const entry = saveReading({
-        id: savedIdRef.current || undefined,
-        type: 'tarot',
-        title: question || (isEn ? 'Tarot Reading' : '塔罗牌阵占卜'),
-        question,
-        summary: interpretationText.slice(0, 140) + '...',
-        fullContent: interpretationText,
-        cards: drawnCards.map(c => ({
-          name: isEn ? c.card.nameEn : c.card.nameZh,
-          position: c.positionName || '',
-          isReversed: c.isReversed
-        })),
-        chatHistory: chatHistory.map(c => ({ role: c.role, text: c.text }))
-      });
-      savedIdRef.current = entry.id;
-    }
-  }, [interpretationText, isStreaming, question, drawnCards, chatHistory, isEn]);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
 
   // 完整复制档案（包含所问事项、牌阵卡牌、深度解读与追问对话）
   const handleCopy = () => {
@@ -99,6 +73,7 @@ export function ReadingResult({
 
     const userText = followUpInput.trim();
     const currentHistory = [...chatHistory];
+    setFollowUpError(null);
     setChatHistory(prev => [
       ...prev,
       { role: 'user', text: userText },
@@ -126,67 +101,114 @@ export function ReadingResult({
       });
 
       if (!response.ok) {
-        throw new Error('追问网络请求失败');
+        throw new Error(isEn ? 'Follow-up request failed' : '追问网络请求失败');
       }
 
       const streamReader = response.body?.getReader();
+      if (!streamReader) {
+        throw new Error(isEn ? 'Follow-up stream unavailable' : '追问数据流不可用');
+      }
+
       const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let sawDone = false;
+      let streamError: string | null = null;
 
-      if (streamReader) {
-        let accumulated = '';
-        while (true) {
-          const { done, value } = await streamReader.read();
-          if (done) break;
+      while (true) {
+        const { done, value } = await streamReader.read();
+        if (done) break;
 
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split('\n');
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
 
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              const dataStr = line.slice(6).trim();
-              if (dataStr === '[DONE]') {
-                break;
-              }
-              try {
-                const parsed = JSON.parse(dataStr);
-                if (parsed.text) {
-                  accumulated += parsed.text;
-                  setChatHistory(prev => {
-                    const next = [...prev];
-                    const lastIdx = next.length - 1;
-                    if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
-                      next[lastIdx] = { ...next[lastIdx], text: accumulated };
-                    }
-                    return next;
-                  });
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const dataStr = line.slice(6).trim();
+            if (dataStr === '[DONE]') {
+              sawDone = true;
+              break;
+            }
+            let parsed: { text?: string; error?: string } | null = null;
+            try {
+              parsed = JSON.parse(dataStr);
+            } catch {
+              // Ignore SSE parsing chunk errors
+            }
+            if (parsed?.error) {
+              streamError = String(parsed.error);
+              break;
+            }
+            if (parsed?.text) {
+              accumulated += parsed.text;
+              setChatHistory(prev => {
+                const next = [...prev];
+                const lastIdx = next.length - 1;
+                if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
+                  next[lastIdx] = { ...next[lastIdx], text: accumulated };
                 }
-              } catch {
-                // Ignore SSE parsing chunk errors
-              }
+                return next;
+              });
             }
           }
         }
+
+        if (streamError || sawDone) break;
+      }
+
+      if (streamError || !sawDone || !accumulated.trim()) {
+        throw new Error(streamError || (isEn ? 'Incomplete follow-up stream' : '追问回复未完整结束'));
       }
     } catch {
-      setChatHistory(prev => {
-        const next = [...prev];
-        const lastIdx = next.length - 1;
-        if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
-          next[lastIdx] = {
-            ...next[lastIdx],
-            text: isEn
-              ? 'Encountered a momentary connection issue. Please feel free to re-ask your question.'
-              : '解答生成遇到了短暂网络波动，请再次尝试发送追问。'
-          };
-        }
-        return next;
-      });
+      setChatHistory(currentHistory);
+      setFollowUpError(
+        isEn
+          ? 'Encountered a momentary connection issue. Please feel free to re-ask your question.'
+          : '解答生成遇到了短暂网络波动，请再次尝试发送追问。'
+      );
     } finally {
       setIsAskingFollowUp(false);
     }
   };
 
-  const isNetworkError = interpretationText.includes('网络波动') || interpretationText.includes('解牌请求失败');
+  const isNetworkError =
+    interpretationText.includes('网络波动') ||
+    interpretationText.includes('解牌请求失败') ||
+    interpretationText.includes('Network fluctuation') ||
+    interpretationText.includes('Reading request failed');
+  const hasCompletedReport =
+    reportComplete && Boolean(interpretationText.trim()) && !isStreaming && !isNetworkError;
+
+  const validChatHistory = useMemo(() => {
+    const pairs: { role: 'user' | 'assistant'; text: string }[] = [];
+    for (let i = 0; i < chatHistory.length; i++) {
+      const msg = chatHistory[i];
+      if (msg.role === 'user') {
+        const next = chatHistory[i + 1];
+        if (msg.text.trim() && next?.role === 'assistant' && next.text.trim()) {
+          pairs.push({ role: 'user', text: msg.text });
+          pairs.push({ role: 'assistant', text: next.text });
+          i++;
+        }
+      }
+    }
+    return pairs;
+  }, [chatHistory]);
+
+  const caseDraft = useMemo<ReadingCaseDraft>(() => ({
+    type: 'tarot',
+    title: question || (isEn ? 'Tarot Reading' : '塔罗牌阵占卜'),
+    question,
+    summary: interpretationText.slice(0, 140) + '...',
+    fullContent: interpretationText,
+    cards: drawnCards.map(c => ({
+      name: isEn ? c.card.nameEn : c.card.nameZh,
+      position: c.positionName || '',
+      isReversed: c.isReversed
+    })),
+    chatHistory: validChatHistory
+  }), [question, isEn, interpretationText, drawnCards, validChatHistory]);
 
   return (
     <div className="w-full max-w-4xl mx-auto flex flex-col items-center">
@@ -211,11 +233,13 @@ export function ReadingResult({
 
         {/* 顶部操作区 */}
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:justify-end border-t sm:border-t-0 pt-3 sm:pt-0 border-[#E4E4E7]">
-          {interpretationText && !isStreaming && (
-            <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-[#52525B] mr-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{isEn ? 'Saved to history' : '已自动保存对话'}</span>
-            </span>
+          {hasCompletedReport && (
+            <SaveCaseButton
+              reading={caseDraft}
+              lang={lang}
+              disabled={isStreaming || isAskingFollowUp}
+              initialId={initialSavedId}
+            />
           )}
           <button
             onClick={handleCopy}
@@ -341,7 +365,7 @@ export function ReadingResult({
       </div>
 
       {/* 多轮追问模块 (Chat / Follow-up) */}
-      {!isStreaming && !isNetworkError && (
+      {!isStreaming && !isNetworkError && reportComplete && (
         <div className="w-full mt-6 rounded-2xl bg-white border border-[#E4E4E7] p-5 sm:p-6 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-4">
             <div className="flex items-center gap-2">
@@ -385,6 +409,14 @@ export function ReadingResult({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* 追问错误提示 */}
+          {followUpError && (
+            <div className="mb-4 p-3 rounded-lg bg-red-50/60 border border-red-200 text-xs text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{followUpError}</span>
             </div>
           )}
 

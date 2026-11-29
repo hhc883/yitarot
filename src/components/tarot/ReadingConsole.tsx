@@ -159,6 +159,19 @@ function ReadingConsoleInner({
   const [interpretationText, setInterpretationText] = useState(
     () => initialSavedSession?.fullContent || ''
   );
+  const [reportComplete, setReportComplete] = useState<boolean>(() =>
+    Boolean(initialSavedSession?.fullContent?.trim())
+  );
+  const [restoredSavedId, setRestoredSavedId] = useState<string | undefined>(
+    () => initialSavedSession?.id
+  );
+  const [restoredChatHistory, setRestoredChatHistory] = useState<
+    { role: 'user' | 'assistant'; text: string }[]
+  >(() =>
+    initialSavedSession?.chatHistory && initialSavedSession.chatHistory.length > 0
+      ? initialSavedSession.chatHistory
+      : []
+  );
   const [isStreaming, setIsStreaming] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const pointsGate = usePointsGate();
@@ -186,6 +199,9 @@ function ReadingConsoleInner({
     setStep('result');
     setIsStreaming(true);
     setInterpretationText('');
+    setReportComplete(false);
+    setRestoredSavedId(undefined);
+    setRestoredChatHistory([]);
 
     const consumed = await pointsGate.consume('tarot');
     if (!consumed.ok) {
@@ -209,46 +225,71 @@ function ReadingConsoleInner({
       });
 
       if (!response.ok) {
-        throw new Error('解牌请求失败');
+        throw new Error(isEn ? 'Reading request failed' : '解牌请求失败');
       }
 
       const readerStream = response.body?.getReader();
+      if (!readerStream) {
+        throw new Error(isEn ? 'Reading stream unavailable' : '解牌数据流不可用');
+      }
+
       const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let sawDone = false;
+      let streamError: string | null = null;
 
-      if (readerStream) {
-        let accumulated = '';
-        while (true) {
-          const { done, value } = await readerStream.read();
-          if (done) break;
+      while (true) {
+        const { done, value } = await readerStream.read();
+        if (done) break;
 
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split('\n');
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
 
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              const dataStr = line.slice(6).trim();
-              if (dataStr === '[DONE]') {
-                break;
-              }
-              try {
-                const parsed = JSON.parse(dataStr);
-                if (parsed.text) {
-                  accumulated += parsed.text;
-                  setInterpretationText(accumulated);
-                }
-              } catch {
-                // Ignore parse errors on raw tokens
-              }
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const dataStr = line.slice(6).trim();
+            if (dataStr === '[DONE]') {
+              sawDone = true;
+              break;
+            }
+            let parsed: { text?: string; error?: string } | null = null;
+            try {
+              parsed = JSON.parse(dataStr);
+            } catch {
+              // Ignore parse errors on raw tokens
+            }
+            if (parsed?.error) {
+              streamError = String(parsed.error);
+              break;
+            }
+            if (parsed?.text) {
+              accumulated += parsed.text;
+              setInterpretationText(accumulated);
             }
           }
         }
+
+        if (streamError || sawDone) break;
       }
+
+      if (streamError || !sawDone || !accumulated.trim()) {
+        throw new Error(streamError || (isEn ? 'Incomplete reading stream' : '解牌生成未完整结束'));
+      }
+
+      setReportComplete(true);
     } catch {
-      setInterpretationText('解牌生成遇到了短暂网络波动，请点击右上角重试。');
+      setReportComplete(false);
+      setInterpretationText(
+        isEn
+          ? 'Network fluctuation occurred while generating the reading. Please click New Reading in the top right to retry.'
+          : '解牌生成遇到了短暂网络波动，请点击右上角重试。'
+      );
     } finally {
       setIsStreaming(false);
     }
-  }, [category, question, selectedReader, selectedSpread, pointsGate]);
+  }, [category, isEn, question, selectedReader, selectedSpread, pointsGate]);
 
   // 重置占卜
   const handleReset = () => {
@@ -256,6 +297,9 @@ function ReadingConsoleInner({
     setQuestion('');
     setDrawnCards([]);
     setInterpretationText('');
+    setReportComplete(false);
+    setRestoredSavedId(undefined);
+    setRestoredChatHistory([]);
     setIsStreaming(false);
   };
 
@@ -479,6 +523,9 @@ function ReadingConsoleInner({
             drawnCards={drawnCards}
             interpretationText={interpretationText}
             isStreaming={isStreaming}
+            reportComplete={reportComplete}
+            initialSavedId={restoredSavedId}
+            initialChatHistory={restoredChatHistory}
             onReset={handleReset}
             onOpenShareModal={() => setIsShareModalOpen(true)}
             lang={lang}

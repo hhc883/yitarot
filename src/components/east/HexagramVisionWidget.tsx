@@ -4,7 +4,8 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { UploadCloud, Image as ImageIcon, X, Sparkles, RotateCcw, AlertCircle, ArrowRight } from 'lucide-react';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
 import { MarkdownView } from '@/components/common/MarkdownView';
-import { saveReading } from '@/lib/storage/reading-history';
+import { SaveCaseButton } from '@/components/common/SaveCaseButton';
+import type { ReadingCaseDraft } from '@/lib/storage/reading-history';
 
 interface HexagramVisionWidgetProps {
   lang?: string;
@@ -22,22 +23,11 @@ export function HexagramVisionWidget({ lang = 'zh' }: HexagramVisionWidgetProps)
   const [readingResult, setReadingResult] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
+  const [completedCase, setCompletedCase] = useState<ReadingCaseDraft | null>(null);
+  const [reportKey, setReportKey] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-
-  // 识图解卦完成自动存入用户档案
-  useEffect(() => {
-    if (readingResult && !isReading && !readingResult.includes('失败')) {
-      saveReading({
-        type: 'liuyao',
-        title: isEn ? 'Vision I Ching Oracle' : '视觉识图六爻解卦',
-        question: question || (isEn ? 'Hexagram chart image analysis' : '卦象排盘图解析'),
-        summary: readingResult.slice(0, 140) + '...',
-        fullContent: readingResult
-      });
-    }
-  }, [readingResult, isReading, question, isEn]);
 
   // 处理文件读取
   const handleFile = useCallback((file: File) => {
@@ -59,6 +49,7 @@ export function HexagramVisionWidget({ lang = 'zh' }: HexagramVisionWidgetProps)
     reader.onload = (e) => {
       setImagePreview(e.target?.result as string);
       setReadingResult('');
+      setCompletedCase(null);
     };
     reader.readAsDataURL(file);
   }, [isEn]);
@@ -107,6 +98,7 @@ export function HexagramVisionWidget({ lang = 'zh' }: HexagramVisionWidgetProps)
     setFileName('');
     setFileSize('');
     setReadingResult('');
+    setCompletedCase(null);
     setErrorMsg(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -114,8 +106,10 @@ export function HexagramVisionWidget({ lang = 'zh' }: HexagramVisionWidgetProps)
   // 开始 AI 视觉识卦推演
   const handleStartVisionReading = async () => {
     if (!imagePreview) return;
+    const questionSnapshot = question.trim();
     setIsReading(true);
     setReadingResult('');
+    setCompletedCase(null);
     setErrorMsg(null);
 
     let pointsRef: string | undefined;
@@ -153,32 +147,65 @@ export function HexagramVisionWidget({ lang = 'zh' }: HexagramVisionWidgetProps)
 
       const decoder = new TextDecoder();
       let buffer = '';
+      let accumulated = '';
+      let sawDone = false;
+      let streamError: string | null = null;
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n\n');
+        const lines = buffer.split('\n');
         buffer = lines.pop() || '';
 
         for (const line of lines) {
           if (line.startsWith('data: ')) {
             const raw = line.slice(6).trim();
-            if (raw === '[DONE]') continue;
+            if (raw === '[DONE]') {
+              sawDone = true;
+              break;
+            }
+            let parsed: { text?: string; error?: string } | null = null;
             try {
-              const parsed = JSON.parse(raw);
-              if (parsed.text) {
-                setReadingResult((prev) => prev + parsed.text);
-              } else if (parsed.error) {
-                throw new Error(parsed.error);
-              }
+              parsed = JSON.parse(raw);
             } catch {
               // Ignore non-json chunk
             }
+            if (parsed?.error) {
+              streamError = String(parsed.error);
+              break;
+            }
+            if (parsed?.text) {
+              accumulated += parsed.text;
+              setReadingResult((prev) => prev + parsed.text);
+            }
           }
         }
+
+        if (streamError || sawDone) break;
       }
+
+      if (streamError) {
+        throw new Error(streamError);
+      }
+
+      if (!sawDone || accumulated.trim().length === 0) {
+        throw new Error(
+          isEn
+            ? 'Reading stream ended unexpectedly. Please retry.'
+            : '解卦流式输出意外中断，请重试。'
+        );
+      }
+
+      setCompletedCase({
+        type: 'liuyao_vision',
+        title: isEn ? 'Vision I Ching Oracle' : '视觉识图六爻解卦',
+        question: questionSnapshot || (isEn ? 'Hexagram chart image analysis' : '卦象排盘图解析'),
+        summary: accumulated.slice(0, 140) + '...',
+        fullContent: accumulated,
+      });
+      setReportKey((k) => k + 1);
     } catch (err: unknown) {
       if ((err as Error).name === 'AbortError') return;
       const msg = err instanceof Error ? err.message : String(err);
@@ -328,21 +355,26 @@ export function HexagramVisionWidget({ lang = 'zh' }: HexagramVisionWidgetProps)
       {/* 解卦结果展示区 */}
       {readingResult && (
         <div className="p-6 sm:p-8 rounded-2xl bg-white border border-[#171717] shadow-sm space-y-6 animate-in fade-in">
-          <div className="flex items-center justify-between pb-4 border-b border-[#F4F4F5]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#F4F4F5]">
             <div className="flex items-center gap-2">
               <Sparkles size={16} className="text-[#171717]" />
               <h3 className="font-serif text-lg font-medium text-[#171717] tracking-tight">
                 {isEn ? 'AI Vision Oracle Analysis' : 'AI 视觉识图解卦报告'}
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={handleClearImage}
-              className="text-xs text-[#71717A] hover:text-[#171717] flex items-center gap-1"
-            >
-              <RotateCcw size={12} />
-              <span>{isEn ? 'New Reading' : '重新起卦'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {completedCase && !isReading && !errorMsg && (
+                <SaveCaseButton key={reportKey} reading={completedCase} lang={lang} />
+              )}
+              <button
+                type="button"
+                onClick={handleClearImage}
+                className="text-xs text-[#71717A] hover:text-[#171717] flex items-center gap-1"
+              >
+                <RotateCcw size={12} />
+                <span>{isEn ? 'New Reading' : '重新起卦'}</span>
+              </button>
+            </div>
           </div>
 
           <MarkdownView

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import {
@@ -16,7 +16,8 @@ import {
 import { Sparkles, Compass } from 'lucide-react';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
 import { MarkdownView } from '@/components/common/MarkdownView';
-import { saveReading, getSavedReadings } from '@/lib/storage/reading-history';
+import { SaveCaseButton } from '@/components/common/SaveCaseButton';
+import { getSavedReadings, type ReadingCaseDraft } from '@/lib/storage/reading-history';
 import { DateTimePickerPopover } from './DateTimePickerPopover';
 
 gsap.registerPlugin(useGSAP);
@@ -85,14 +86,25 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     setHour(h); setHourText(String(h));
   };
 
-  const [aiReport, setAiReport] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
+  const [initialSavedBazi] = useState(() => {
+    if (typeof window === 'undefined') return null;
     const rawSessionId = new URLSearchParams(window.location.search).get('session_id');
-    if (!rawSessionId) return '';
+    if (!rawSessionId) return null;
     const list = getSavedReadings();
-    const found = list.find((r) => r.id === rawSessionId);
-    return found?.fullContent || '';
+    return list.find((r) => r.id === rawSessionId) || null;
   });
+  const [aiReport, setAiReport] = useState<string>(() => initialSavedBazi?.fullContent || '');
+  const [completedCase, setCompletedCase] = useState<ReadingCaseDraft | null>(() => {
+    if (!initialSavedBazi?.fullContent) return null;
+    return {
+      type: 'bazi',
+      title: initialSavedBazi.title,
+      question: initialSavedBazi.question,
+      summary: initialSavedBazi.summary,
+      fullContent: initialSavedBazi.fullContent,
+    };
+  });
+  const [reportKey, setReportKey] = useState<number>(0);
   const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
   const pointsGate = usePointsGate();
 
@@ -109,6 +121,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     setSelectedDaYunIdx(0);
     setSelectedLiuNianIdx(0);
     setAiReport('');
+    setCompletedCase(null);
   };
 
   // GSAP 动画：四柱与五行能量条动态伸展
@@ -132,45 +145,47 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     }
   }, { dependencies: [baziResult], scope: containerRef });
 
-  // 八字 AI 报告生成完成自动存入用户档案
-  useEffect(() => {
-    if (aiReport && !isGeneratingAi && baziResult) {
-      const yearGz = `${baziResult.pillars.year.gan}${baziResult.pillars.year.zhi}`;
-      const monthGz = `${baziResult.pillars.month.gan}${baziResult.pillars.month.zhi}`;
-      const dayGz = `${baziResult.pillars.day.gan}${baziResult.pillars.day.zhi}`;
+  const buildBaziCaseDraft = (
+    snapshot: { year: number; month: number; day: number; hour: number; gender: 'male' | 'female'; baziResult: BaZiCalculationResult },
+    content: string
+  ): ReadingCaseDraft => {
+    const yearGz = `${snapshot.baziResult.pillars.year.gan}${snapshot.baziResult.pillars.year.zhi}`;
+    const monthGz = `${snapshot.baziResult.pillars.month.gan}${snapshot.baziResult.pillars.month.zhi}`;
+    const dayGz = `${snapshot.baziResult.pillars.day.gan}${snapshot.baziResult.pillars.day.zhi}`;
 
-      saveReading({
-        type: 'bazi',
-        title: isEn
-          ? `BaZi Natal Chart (${yearGz} ${monthGz} ${dayGz})`
-          : `八字命理全息洞察（${yearGz}年 ${monthGz}月 ${dayGz}日）`,
-        question: isEn
-          ? `Birth: ${year}-${month}-${day} ${hour}:00 (${gender})`
-          : `出生公历：${year}年${month}月${day}日 ${hour}点（${gender === 'male' ? '乾造' : '坤造'}）`,
-        summary: aiReport.slice(0, 140) + '...',
-        fullContent: aiReport
-      });
-    }
-  }, [aiReport, isGeneratingAi, baziResult, year, month, day, hour, gender, isEn]);
+    return {
+      type: 'bazi',
+      title: isEn
+        ? `BaZi Natal Chart (${yearGz} ${monthGz} ${dayGz})`
+        : `八字命理全息洞察（${yearGz}年 ${monthGz}月 ${dayGz}日）`,
+      question: isEn
+        ? `Birth: ${snapshot.year}-${snapshot.month}-${snapshot.day} ${snapshot.hour}:00 (${snapshot.gender})`
+        : `出生公历：${snapshot.year}年${snapshot.month}月${snapshot.day}日 ${snapshot.hour}点（${snapshot.gender === 'male' ? '乾造' : '坤造'}）`,
+      summary: content.slice(0, 140) + '...',
+      fullContent: content,
+    };
+  };
 
   // 生成 AI 命理全息报告：先扣 10 积分（失败弹「积分不足」），再流式推演
   const handleGenerateAiReport = async () => {
     const consumed = await pointsGate.consume('bazi');
     if (!consumed.ok) return;
 
+    const birthSnapshot = { year, month, day, hour, gender, baziResult };
     setIsGeneratingAi(true);
     setAiReport('');
+    setCompletedCase(null);
 
     try {
       const response = await fetch('/api/east/bazi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          year,
-          month,
-          day,
-          hour,
-          gender,
+          year: birthSnapshot.year,
+          month: birthSnapshot.month,
+          day: birthSnapshot.day,
+          hour: birthSnapshot.hour,
+          gender: birthSnapshot.gender,
           lang,
           points_ref: consumed.ref_id
         })
@@ -180,6 +195,9 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let fullText = '';
+        let sawDone = false;
+        let streamError: string | null = null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -191,18 +209,36 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
           for (const line of lines) {
             if (line.startsWith('data: ')) {
               const jsonStr = line.slice(6).trim();
-              if (jsonStr === '[DONE]') break;
+              if (jsonStr === '[DONE]') {
+                sawDone = true;
+                break;
+              }
+              let data: { text?: string; error?: string } | null = null;
               try {
-                const data = JSON.parse(jsonStr);
-                if (data.text) {
-                  setAiReport(prev => prev + data.text);
-                }
+                data = JSON.parse(jsonStr);
               } catch {
                 // ignore
               }
+              if (data?.error) {
+                streamError = String(data.error);
+                break;
+              }
+              if (data?.text) {
+                fullText += data.text;
+                setAiReport(prev => prev + data.text);
+              }
             }
           }
+
+          if (streamError || sawDone) break;
         }
+
+        if (streamError || !sawDone || fullText.trim().length === 0) {
+          throw new Error(streamError || 'Incomplete BaZi stream');
+        }
+
+        setCompletedCase(buildBaziCaseDraft(birthSnapshot, fullText));
+        setReportKey(k => k + 1);
       } else if (response.status === 401 || response.status === 402) {
         // 未登录 / 积分不足：不降级本地引擎，避免绕过积分
         setIsGeneratingAi(false);
@@ -212,11 +248,11 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
       }
     } catch {
       // 降级使用本地专家推演
-      const dm = baziResult.dayMaster;
-      const dominant = baziResult.fiveElements.reduce((prev, curr) =>
+      const dm = birthSnapshot.baziResult.dayMaster;
+      const dominant = birthSnapshot.baziResult.fiveElements.reduce((prev, curr) =>
         curr.percentage > prev.percentage ? curr : prev
       );
-      const lacking = baziResult.fiveElements.reduce((prev, curr) =>
+      const lacking = birthSnapshot.baziResult.fiveElements.reduce((prev, curr) =>
         curr.percentage < prev.percentage ? curr : prev
       );
 
@@ -231,7 +267,7 @@ Possesses balanced composure and disciplined resolve. When supported by lunar ti
 ### ✦ Five Elements Balance & Constitutional Dynamics
 In your natal chart, **【${dominant.element}】** energy holds dominant strength (~${dominant.percentage}%), while **【${lacking.element}】** remains relatively latent.
 - **Dynamic Interaction**: Robust Wood shaped by Metal becomes a Pillar; vigorous Fire tempered by Water creates lasting equilibrium.
-- **Harmony Guidance**: ${baziResult.elementRecommendationsEn}
+- **Harmony Guidance**: ${birthSnapshot.baziResult.elementRecommendationsEn}
 
 ---
 
@@ -266,14 +302,20 @@ ${dm.cosmicAdviceZh}
 ### 🧭 后天补运与破局箴言
 > *“君子知命而不惑，居易以俟命。善用自身的天赋禀赋，顺势而为，自能开疆拓土。”*`;
 
-      let index = 0;
-      const interval = setInterval(() => {
-        index += 8;
-        setAiReport(report.slice(0, index));
-        if (index >= report.length) {
-          clearInterval(interval);
-        }
-      }, 20);
+      await new Promise<void>((resolve) => {
+        let index = 0;
+        const interval = setInterval(() => {
+          index += 8;
+          setAiReport(report.slice(0, index));
+          if (index >= report.length) {
+            clearInterval(interval);
+            resolve();
+          }
+        }, 20);
+      });
+
+      setCompletedCase(buildBaziCaseDraft(birthSnapshot, report));
+      setReportKey(k => k + 1);
     } finally {
       setIsGeneratingAi(false);
     }
@@ -758,18 +800,23 @@ ${dm.cosmicAdviceZh}
             </h3>
           </div>
 
-          <button
-            onClick={handleGenerateAiReport}
-            disabled={isGeneratingAi}
-            className="min-h-[40px] px-5 py-2 rounded-sm bg-[#171717] hover:bg-[#333333] text-white text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-white" />
-            <span>
-              {isEn
-                ? (isGeneratingAi ? 'Analyzing BaZi Stems & Branches...' : 'Generate Full AI Reading')
-                : (isGeneratingAi ? 'AI 正在推演干支生克...' : '生成专属 AI 全息解读')}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {completedCase && !isGeneratingAi && (
+              <SaveCaseButton key={reportKey} reading={completedCase} lang={lang} />
+            )}
+            <button
+              onClick={handleGenerateAiReport}
+              disabled={isGeneratingAi}
+              className="min-h-[40px] px-5 py-2 rounded-sm bg-[#171717] hover:bg-[#333333] text-white text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-white" />
+              <span>
+                {isEn
+                  ? (isGeneratingAi ? 'Analyzing BaZi Stems & Branches...' : 'Generate Full AI Reading')
+                  : (isGeneratingAi ? 'AI 正在推演干支生克...' : '生成专属 AI 全息解读')}
+              </span>
+            </button>
+          </div>
         </div>
 
         {aiReport ? (
