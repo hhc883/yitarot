@@ -1,8 +1,26 @@
 import type { Metadata } from 'next';
+import Script from 'next/script';
 import './globals.css';
 import { PointsGateProvider } from '@/components/site/PointsGateProvider';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { getSiteUrl } from '@/lib/seo/site-url';
+
+const GTM_ID = 'GTM-K5W4WBMT';
+const isProduction = process.env.NODE_ENV === 'production';
+const gtmBootstrapScript = `
+  (function () {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({
+      'gtm.start': Date.now(),
+      event: 'gtm.js'
+    });
+
+    const gtmScript = document.createElement('script');
+    gtmScript.async = true;
+    gtmScript.src = 'https://www.googletagmanager.com/gtm.js?id=${GTM_ID}';
+    document.head.appendChild(gtmScript);
+  })();
+`.trim();
 
 const siteUrl = getSiteUrl();
 
@@ -89,7 +107,25 @@ export default function RootLayout({
 }) {
   return (
     <html lang="zh-CN" className="h-full antialiased">
+      <head>
+        {isProduction ? (
+          <Script id="google-tag-manager" strategy="beforeInteractive">
+            {gtmBootstrapScript}
+          </Script>
+        ) : null}
+      </head>
       <body className="min-h-full flex flex-col bg-white text-ink selection:bg-ink selection:text-white">
+        {isProduction ? (
+          <noscript>
+            <iframe
+              src={`https://www.googletagmanager.com/ns.html?id=${GTM_ID}`}
+              height="0"
+              width="0"
+              title="Google Tag Manager"
+              style={{ display: 'none', visibility: 'hidden' }}
+            />
+          </noscript>
+        ) : null}
         <JsonLd data={globalStructuredData} />
         <PointsGateProvider>{children}</PointsGateProvider>
       </body>
