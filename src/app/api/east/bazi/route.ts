@@ -1,14 +1,28 @@
 import { NextRequest } from 'next/server';
 import { calculateBaZi } from '@/lib/metaphysics/bazi';
+import { parseBaziBirthInput } from '@/lib/metaphysics/bazi-input';
 import { streamBaziReading, BaziAiRequest } from '@/lib/metaphysics/east-ai';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as BaziAiRequest;
+    let body: BaziAiRequest;
+    try {
+      body = (await req.json()) as BaziAiRequest;
+    } catch {
+      return new Response(JSON.stringify({ error: '请求体格式无效' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
 
-    if (!body.year || !body.month || !body.day) {
-      return new Response(JSON.stringify({ error: '缺少出生年月日数据' }), {
+    const birth = parseBaziBirthInput(body);
+    if (!birth) {
+      const msg =
+        (body as { lang?: unknown } | null)?.lang === 'en'
+          ? 'Invalid birth date or time parameters'
+          : '出生日期时间参数无效';
+      return new Response(JSON.stringify({ error: msg }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' }
       });
@@ -19,18 +33,29 @@ export async function POST(req: NextRequest) {
     if (!spend.ok) return pointsErrorResponse(spend.status);
 
     const baziData = calculateBaZi(
-      body.year,
-      body.month,
-      body.day,
-      body.hour ?? 12,
-      body.minute ?? 0
+      birth.year,
+      birth.month,
+      birth.day,
+      birth.hour,
+      birth.minute,
+      { gender: birth.gender, sect: birth.sect }
     );
+
+    const normalizedReq: BaziAiRequest = {
+      ...body,
+      year: birth.year,
+      month: birth.month,
+      day: birth.day,
+      hour: birth.hour,
+      minute: birth.minute,
+      gender: birth.gender,
+    };
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of streamBaziReading(baziData, body)) {
+          for await (const chunk of streamBaziReading(baziData, normalizedReq)) {
             const data = JSON.stringify({ text: chunk });
             controller.enqueue(encoder.encode(`data: ${data}\n\n`));
           }

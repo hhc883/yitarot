@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import {
@@ -13,12 +13,14 @@ import {
   getShiShen,
   SHISHEN_SHORT
 } from '@/lib/metaphysics/bazi';
+import { parseBaziBirthInput, type BaziBirthInput } from '@/lib/metaphysics/bazi-input';
 import { Sparkles, Compass } from 'lucide-react';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
 import { MarkdownView } from '@/components/common/MarkdownView';
 import { SaveCaseButton } from '@/components/common/SaveCaseButton';
 import { getSavedReadings, type ReadingCaseDraft } from '@/lib/storage/reading-history';
 import { DateTimePickerPopover } from './DateTimePickerPopover';
+import { BaziFollowUp, type BaziFollowUpTurn } from './BaziFollowUp';
 
 gsap.registerPlugin(useGSAP);
 
@@ -86,27 +88,183 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     setHour(h); setHourText(String(h));
   };
 
-  const [initialSavedBazi] = useState(() => {
-    if (typeof window === 'undefined') return null;
-    const rawSessionId = new URLSearchParams(window.location.search).get('session_id');
-    if (!rawSessionId) return null;
-    const list = getSavedReadings();
-    return list.find((r) => r.id === rawSessionId) || null;
-  });
-  const [aiReport, setAiReport] = useState<string>(() => initialSavedBazi?.fullContent || '');
-  const [completedCase, setCompletedCase] = useState<ReadingCaseDraft | null>(() => {
-    if (!initialSavedBazi?.fullContent) return null;
-    return {
-      type: 'bazi',
-      title: initialSavedBazi.title,
-      question: initialSavedBazi.question,
-      summary: initialSavedBazi.summary,
-      fullContent: initialSavedBazi.fullContent,
-    };
-  });
+  const chartEpochRef = useRef(0);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const followUpAbortRef = useRef<AbortController | null>(null);
+
+  const [aiReport, setAiReport] = useState<string>('');
+  const [reportDraftBase, setReportDraftBase] = useState<{
+    birthInput: BaziBirthInput;
+    baziResult: BaZiCalculationResult;
+    report: string;
+    title?: string;
+    question?: string;
+    summary?: string;
+  } | null>(null);
+  const [restoredCaseId, setRestoredCaseId] = useState<string | undefined>(undefined);
+  const [followUpTurns, setFollowUpTurns] = useState<BaziFollowUpTurn[]>([]);
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [streamingReply, setStreamingReply] = useState<string>('');
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [isFollowUpPending, setIsFollowUpPending] = useState<boolean>(false);
   const [reportKey, setReportKey] = useState<number>(0);
   const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
   const pointsGate = usePointsGate();
+
+  const getRenderedBirthInput = (
+    result: BaZiCalculationResult,
+    fallbackGender: 'male' | 'female'
+  ): BaziBirthInput => ({
+    year: result.birthSolar.year,
+    month: result.birthSolar.month,
+    day: result.birthSolar.day,
+    hour: result.birthSolar.hour,
+    minute: result.birthSolar.minute ?? 0,
+    gender: result.yun?.gender ?? fallbackGender,
+    sect: result.sect ?? 2,
+  });
+
+  const buildBaziCaseDraft = (
+    birthInput: BaziBirthInput,
+    result: BaZiCalculationResult,
+    content: string,
+    chatHistory: BaziFollowUpTurn[],
+    overrides?: { title?: string; question?: string; summary?: string }
+  ): ReadingCaseDraft => {
+    const yearGz = `${result.pillars.year.gan}${result.pillars.year.zhi}`;
+    const monthGz = `${result.pillars.month.gan}${result.pillars.month.zhi}`;
+    const dayGz = `${result.pillars.day.gan}${result.pillars.day.zhi}`;
+
+    return {
+      type: 'bazi',
+      title: overrides?.title ?? (isEn
+        ? `BaZi Natal Chart (${yearGz} ${monthGz} ${dayGz})`
+        : `八字命理全息洞察（${yearGz}年 ${monthGz}月 ${dayGz}日）`),
+      question: overrides?.question ?? (isEn
+        ? `Birth: ${birthInput.year}-${birthInput.month}-${birthInput.day} ${String(birthInput.hour).padStart(2, '0')}:${String(birthInput.minute).padStart(2, '0')} (${birthInput.gender}, sect ${birthInput.sect})`
+        : `出生公历：${birthInput.year}年${birthInput.month}月${birthInput.day}日 ${birthInput.hour}点（${birthInput.gender === 'male' ? '乾造' : '坤造'}）`),
+      summary: overrides?.summary ?? (content.slice(0, 140) + '...'),
+      fullContent: content,
+      baziInput: birthInput,
+      ...(chatHistory.length > 0 ? { chatHistory } : {}),
+    };
+  };
+
+  const completedCase: ReadingCaseDraft | null = reportDraftBase
+    ? buildBaziCaseDraft(
+        reportDraftBase.birthInput,
+        reportDraftBase.baziResult,
+        reportDraftBase.report,
+        followUpTurns,
+        {
+          title: reportDraftBase.title,
+          question: reportDraftBase.question,
+          summary: reportDraftBase.summary,
+        }
+      )
+    : null;
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+      followUpAbortRef.current?.abort();
+    };
+  }, []);
+
+  // 客户端水合后从 ?session_id= 恢复有效八字案例（不将缺失 baziInput 的旧报告静默套用到默认盘）
+  useEffect(() => {
+    let cancelled = false;
+    const rawSessionId = new URLSearchParams(window.location.search).get('session_id');
+    if (!rawSessionId) return;
+
+    const saved = getSavedReadings().find((r) => r.id === rawSessionId && r.type === 'bazi');
+    const parsedInput = saved ? parseBaziBirthInput(saved.baziInput, { defaultMissing: false }) : null;
+    if (!saved || !parsedInput || !saved.fullContent) {
+      return;
+    }
+
+    const restoredTurns: BaziFollowUpTurn[] = Array.isArray(saved.chatHistory)
+      ? saved.chatHistory.filter(
+          (item): item is BaziFollowUpTurn =>
+            Boolean(item) &&
+            (item.role === 'user' || item.role === 'assistant') &&
+            typeof item.text === 'string' &&
+            item.text.trim().length > 0
+        )
+      : [];
+
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const restoredResult = calculateBaZi(
+        parsedInput.year,
+        parsedInput.month,
+        parsedInput.day,
+        parsedInput.hour,
+        parsedInput.minute,
+        { gender: parsedInput.gender, sect: parsedInput.sect }
+      );
+      chartEpochRef.current += 1;
+      syncNumericFields(parsedInput.year, parsedInput.month, parsedInput.day, parsedInput.hour);
+      setGender(parsedInput.gender);
+      setSect(parsedInput.sect);
+      setBaziResult(restoredResult);
+      setSelectedDaYunIdx(0);
+      setSelectedLiuNianIdx(0);
+      setAiReport(saved.fullContent);
+      setFollowUpTurns(restoredTurns);
+      setRestoredCaseId(saved.id);
+      setReportDraftBase({
+        birthInput: parsedInput,
+        baziResult: restoredResult,
+        report: saved.fullContent,
+        title: saved.title,
+        question: saved.question,
+        summary: saved.summary,
+      });
+      setPendingQuestion(null);
+      setStreamingReply('');
+      setFollowUpError(null);
+      setIsFollowUpPending(false);
+      setReportKey((k) => k + 1);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const resetReportAndFollowUp = () => {
+    aiAbortRef.current?.abort();
+    followUpAbortRef.current?.abort();
+    chartEpochRef.current += 1;
+    setIsGeneratingAi(false);
+    setAiReport('');
+    setReportDraftBase(null);
+    setRestoredCaseId(undefined);
+    setFollowUpTurns([]);
+    setPendingQuestion(null);
+    setStreamingReply('');
+    setFollowUpError(null);
+    setIsFollowUpPending(false);
+    setReportKey((k) => k + 1);
+  };
+
+  const applyChartCalculation = (
+    y: number,
+    m: number,
+    d: number,
+    h: number,
+    min: number,
+    nextGender: 'male' | 'female',
+    nextSect: 1 | 2
+  ) => {
+    resetReportAndFollowUp();
+    syncNumericFields(y, m, d, h);
+    const res = calculateBaZi(y, m, d, h, min, { gender: nextGender, sect: nextSect });
+    setBaziResult(res);
+    setSelectedDaYunIdx(0);
+    setSelectedLiuNianIdx(0);
+  };
 
   // 当输入变化时重新推演八字
   const handleCalculate = (e: React.FormEvent) => {
@@ -115,13 +273,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     const m = Math.min(12, Math.max(1, parseInt(monthText, 10) || month));
     const d = Math.min(31, Math.max(1, parseInt(dayText, 10) || day));
     const h = Math.min(23, Math.max(0, Number.isNaN(parseInt(hourText, 10)) ? hour : parseInt(hourText, 10)));
-    syncNumericFields(y, m, d, h);
-    const res = calculateBaZi(y, m, d, h, 0, { gender, sect });
-    setBaziResult(res);
-    setSelectedDaYunIdx(0);
-    setSelectedLiuNianIdx(0);
-    setAiReport('');
-    setCompletedCase(null);
+    applyChartCalculation(y, m, d, h, 0, gender, sect);
   };
 
   // GSAP 动画：四柱与五行能量条动态伸展
@@ -145,47 +297,43 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     }
   }, { dependencies: [baziResult], scope: containerRef });
 
-  const buildBaziCaseDraft = (
-    snapshot: { year: number; month: number; day: number; hour: number; gender: 'male' | 'female'; baziResult: BaZiCalculationResult },
-    content: string
-  ): ReadingCaseDraft => {
-    const yearGz = `${snapshot.baziResult.pillars.year.gan}${snapshot.baziResult.pillars.year.zhi}`;
-    const monthGz = `${snapshot.baziResult.pillars.month.gan}${snapshot.baziResult.pillars.month.zhi}`;
-    const dayGz = `${snapshot.baziResult.pillars.day.gan}${snapshot.baziResult.pillars.day.zhi}`;
-
-    return {
-      type: 'bazi',
-      title: isEn
-        ? `BaZi Natal Chart (${yearGz} ${monthGz} ${dayGz})`
-        : `八字命理全息洞察（${yearGz}年 ${monthGz}月 ${dayGz}日）`,
-      question: isEn
-        ? `Birth: ${snapshot.year}-${snapshot.month}-${snapshot.day} ${snapshot.hour}:00 (${snapshot.gender})`
-        : `出生公历：${snapshot.year}年${snapshot.month}月${snapshot.day}日 ${snapshot.hour}点（${snapshot.gender === 'male' ? '乾造' : '坤造'}）`,
-      summary: content.slice(0, 140) + '...',
-      fullContent: content,
-    };
-  };
-
   // 生成 AI 命理全息报告：先扣 10 积分（失败弹「积分不足」），再流式推演
   const handleGenerateAiReport = async () => {
-    const consumed = await pointsGate.consume('bazi');
-    if (!consumed.ok) return;
+    const startEpoch = chartEpochRef.current;
+    const resultSnapshot = baziResult;
+    const birthSnapshot = getRenderedBirthInput(resultSnapshot, gender);
 
-    const birthSnapshot = { year, month, day, hour, gender, baziResult };
+    const consumed = await pointsGate.consume('bazi');
+    if (!consumed.ok || chartEpochRef.current !== startEpoch) return;
+
+    aiAbortRef.current?.abort();
+    followUpAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
     setIsGeneratingAi(true);
     setAiReport('');
-    setCompletedCase(null);
+    setReportDraftBase(null);
+    setRestoredCaseId(undefined);
+    setFollowUpTurns([]);
+    setPendingQuestion(null);
+    setStreamingReply('');
+    setFollowUpError(null);
+    setIsFollowUpPending(false);
 
     try {
       const response = await fetch('/api/east/bazi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           year: birthSnapshot.year,
           month: birthSnapshot.month,
           day: birthSnapshot.day,
           hour: birthSnapshot.hour,
+          minute: birthSnapshot.minute,
           gender: birthSnapshot.gender,
+          sect: birthSnapshot.sect,
           lang,
           points_ref: consumed.ref_id
         })
@@ -202,6 +350,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (controller.signal.aborted || chartEpochRef.current !== startEpoch) return;
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split('\n');
           buffer = lines.pop() || '';
@@ -233,26 +382,39 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
           if (streamError || sawDone) break;
         }
 
+        if (controller.signal.aborted || chartEpochRef.current !== startEpoch) return;
+
         if (streamError || !sawDone || fullText.trim().length === 0) {
           throw new Error(streamError || 'Incomplete BaZi stream');
         }
 
-        setCompletedCase(buildBaziCaseDraft(birthSnapshot, fullText));
+        setReportDraftBase({
+          birthInput: birthSnapshot,
+          baziResult: resultSnapshot,
+          report: fullText,
+        });
         setReportKey(k => k + 1);
       } else if (response.status === 401 || response.status === 402) {
         // 未登录 / 积分不足：不降级本地引擎，避免绕过积分
-        setIsGeneratingAi(false);
         return;
       } else {
         throw new Error('API unavailable');
       }
-    } catch {
+    } catch (err: unknown) {
+      if (
+        controller.signal.aborted ||
+        chartEpochRef.current !== startEpoch ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
+
       // 降级使用本地专家推演
-      const dm = birthSnapshot.baziResult.dayMaster;
-      const dominant = birthSnapshot.baziResult.fiveElements.reduce((prev, curr) =>
+      const dm = resultSnapshot.dayMaster;
+      const dominant = resultSnapshot.fiveElements.reduce((prev, curr) =>
         curr.percentage > prev.percentage ? curr : prev
       );
-      const lacking = birthSnapshot.baziResult.fiveElements.reduce((prev, curr) =>
+      const lacking = resultSnapshot.fiveElements.reduce((prev, curr) =>
         curr.percentage < prev.percentage ? curr : prev
       );
 
@@ -267,7 +429,7 @@ Possesses balanced composure and disciplined resolve. When supported by lunar ti
 ### ✦ Five Elements Balance & Constitutional Dynamics
 In your natal chart, **【${dominant.element}】** energy holds dominant strength (~${dominant.percentage}%), while **【${lacking.element}】** remains relatively latent.
 - **Dynamic Interaction**: Robust Wood shaped by Metal becomes a Pillar; vigorous Fire tempered by Water creates lasting equilibrium.
-- **Harmony Guidance**: ${birthSnapshot.baziResult.elementRecommendationsEn}
+- **Harmony Guidance**: ${resultSnapshot.elementRecommendationsEn}
 
 ---
 
@@ -305,6 +467,11 @@ ${dm.cosmicAdviceZh}
       await new Promise<void>((resolve) => {
         let index = 0;
         const interval = setInterval(() => {
+          if (controller.signal.aborted || chartEpochRef.current !== startEpoch) {
+            clearInterval(interval);
+            resolve();
+            return;
+          }
           index += 8;
           setAiReport(report.slice(0, index));
           if (index >= report.length) {
@@ -314,11 +481,165 @@ ${dm.cosmicAdviceZh}
         }, 20);
       });
 
-      setCompletedCase(buildBaziCaseDraft(birthSnapshot, report));
+      if (controller.signal.aborted || chartEpochRef.current !== startEpoch) return;
+
+      setReportDraftBase({
+        birthInput: birthSnapshot,
+        baziResult: resultSnapshot,
+        report,
+      });
       setReportKey(k => k + 1);
     } finally {
-      setIsGeneratingAi(false);
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null;
+        if (chartEpochRef.current === startEpoch) {
+          setIsGeneratingAi(false);
+        }
+      }
     }
+  };
+
+  const handleFollowUpSubmit = async (question: string) => {
+    const trimmed = question.trim();
+    if (!trimmed || !reportDraftBase || isGeneratingAi || isFollowUpPending) return;
+
+    const requestEpoch = chartEpochRef.current;
+    followUpAbortRef.current?.abort();
+    const controller = new AbortController();
+    followUpAbortRef.current = controller;
+
+    setIsFollowUpPending(true);
+    setPendingQuestion(trimmed);
+    setStreamingReply('');
+    setFollowUpError(null);
+
+    try {
+      const response = await fetch('/api/east/bazi/follow-up', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          birth: reportDraftBase.birthInput,
+          question: trimmed,
+          report: reportDraftBase.report,
+          history: followUpTurns.slice(-12).map((turn) => ({
+            role: turn.role,
+            content: turn.text,
+          })),
+          lang,
+        }),
+      });
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          throw new Error(
+            isEn ? 'Please sign in to ask follow-up questions.' : '请先登录后再进行命理追问。'
+          );
+        }
+        let serverError: string | null = null;
+        try {
+          const payload = (await response.json()) as { error?: string };
+          if (payload?.error) serverError = payload.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(
+          serverError || (isEn ? 'Follow-up request failed. Please retry.' : '追问请求失败，请重试。')
+        );
+      }
+
+      if (!response.body) {
+        throw new Error(isEn ? 'Empty response stream.' : '未收到追问响应流。');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let fullText = '';
+      let sawDone = false;
+      let streamError: string | null = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (controller.signal.aborted || chartEpochRef.current !== requestEpoch) return;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const jsonStr = line.slice(6).trim();
+            if (jsonStr === '[DONE]') {
+              sawDone = true;
+              break;
+            }
+            let data: { text?: string; error?: string } | null = null;
+            try {
+              data = JSON.parse(jsonStr);
+            } catch {
+              // ignore
+            }
+            if (data?.error) {
+              streamError = String(data.error);
+              break;
+            }
+            if (data?.text) {
+              fullText += data.text;
+              setStreamingReply((prev) => prev + data.text);
+            }
+          }
+        }
+
+        if (streamError || sawDone) break;
+      }
+
+      if (controller.signal.aborted || chartEpochRef.current !== requestEpoch) return;
+
+      if (streamError || !sawDone || fullText.trim().length === 0) {
+        throw new Error(
+          streamError ||
+            (isEn ? 'Incomplete follow-up response. Please retry.' : '追问响应未完成，请重试。')
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      setFollowUpTurns((prev) => [
+        ...prev,
+        { role: 'user', text: trimmed, timestamp: nowIso },
+        { role: 'assistant', text: fullText, timestamp: nowIso },
+      ]);
+      setPendingQuestion(null);
+      setStreamingReply('');
+      setFollowUpError(null);
+    } catch (err: unknown) {
+      if (
+        controller.signal.aborted ||
+        chartEpochRef.current !== requestEpoch ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      setStreamingReply('');
+      setFollowUpError(
+        err instanceof Error && err.message
+          ? err.message
+          : (isEn ? 'Follow-up request failed. Please retry.' : '追问请求失败，请重试。')
+      );
+    } finally {
+      if (followUpAbortRef.current === controller) {
+        followUpAbortRef.current = null;
+        if (chartEpochRef.current === requestEpoch) {
+          setIsFollowUpPending(false);
+        }
+      }
+    }
+  };
+
+  const handleFollowUpRetry = () => {
+    if (!pendingQuestion || isFollowUpPending || isGeneratingAi) return;
+    void handleFollowUpSubmit(pendingQuestion);
   };
 
   return (
@@ -362,10 +683,7 @@ ${dm.cosmicAdviceZh}
                 const m = now.getMonth() + 1;
                 const d = now.getDate();
                 const h = now.getHours();
-                syncNumericFields(y, m, d, h);
-                setBaziResult(calculateBaZi(y, m, d, h, 0, { gender, sect }));
-                setSelectedDaYunIdx(0);
-                setSelectedLiuNianIdx(0);
+                applyChartCalculation(y, m, d, h, 0, gender, sect);
               }}
               className="px-2.5 py-1 rounded-sm border border-[#E4E4E7] bg-white hover:bg-[#F5F5F6] text-[11px] text-[#171717] cursor-pointer"
             >
@@ -540,7 +858,7 @@ ${dm.cosmicAdviceZh}
           <span>
             {baziResult.birthSolar.year}年{String(baziResult.birthSolar.month).padStart(2, '0')}月{String(baziResult.birthSolar.day).padStart(2, '0')}日 ({baziResult.lunarString.split(' ').slice(2).join('')}) {String(baziResult.birthSolar.hour).padStart(2, '0')}:00
           </span>
-          <span className="text-zinc-500">{gender === 'male' ? '乾造' : '坤造'} · {sect === 2 ? '区分早晚子时' : '23点换日柱'}</span>
+          <span className="text-zinc-500">{(baziResult.yun?.gender ?? gender) === 'male' ? '乾造' : '坤造'} · {(baziResult.sect ?? 2) === 2 ? '区分早晚子时' : '23点换日柱'}</span>
         </div>
 
         {(() => {
@@ -576,7 +894,7 @@ ${dm.cosmicAdviceZh}
                     ))}
                   </tr>
                   <tr>
-                    <td className="py-2 px-2 text-left pl-3 text-zinc-400">{gender === 'male' ? '乾造' : '坤造'}</td>
+                    <td className="py-2 px-2 text-left pl-3 text-zinc-400">{(baziResult.yun?.gender ?? gender) === 'male' ? '乾造' : '坤造'}</td>
                     {cols.map((p, i) => (
                       <td key={i} className={`pillar-box py-2 px-2 ${i === 4 ? 'border-l border-zinc-100' : ''}`}>
                         <div className="text-2xl sm:text-3xl font-serif font-medium" style={{ color: ELEMENT_COLORS[p.ganInfo.element] }}>
@@ -802,11 +1120,17 @@ ${dm.cosmicAdviceZh}
 
           <div className="flex flex-wrap items-center gap-2">
             {completedCase && !isGeneratingAi && (
-              <SaveCaseButton key={reportKey} reading={completedCase} lang={lang} />
+              <SaveCaseButton
+                key={reportKey}
+                reading={completedCase}
+                lang={lang}
+                disabled={isGeneratingAi || isFollowUpPending}
+                initialId={restoredCaseId}
+              />
             )}
             <button
               onClick={handleGenerateAiReport}
-              disabled={isGeneratingAi}
+              disabled={isGeneratingAi || isFollowUpPending}
               className="min-h-[40px] px-5 py-2 rounded-sm bg-[#171717] hover:bg-[#333333] text-white text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
             >
               <Sparkles className="w-3.5 h-3.5 text-white" />
@@ -825,6 +1149,19 @@ ${dm.cosmicAdviceZh}
               content={aiReport}
               className="text-[13px] sm:text-[14px] leading-relaxed text-[#171717]"
             />
+            {completedCase && !isGeneratingAi && (
+              <BaziFollowUp
+                turns={followUpTurns}
+                pendingQuestion={pendingQuestion}
+                streamingReply={streamingReply}
+                isPending={isFollowUpPending}
+                error={followUpError}
+                disabled={isGeneratingAi}
+                lang={lang}
+                onSubmit={handleFollowUpSubmit}
+                onRetry={handleFollowUpRetry}
+              />
+            )}
           </div>
         ) : (
           <div className="py-8 text-center text-[13px] text-[#52525B] border-t border-[#E4E4E7]">

@@ -1,6 +1,7 @@
 'use client';
 
 import type { IChingReading } from '@/lib/metaphysics/iching';
+import type { BaziBirthInput } from '@/lib/metaphysics/bazi-input';
 
 export interface SavedReading {
   id: string;
@@ -13,6 +14,7 @@ export interface SavedReading {
   cards?: Array<{ name: string; position: string; isReversed: boolean }>;
   hexagram?: { primary: string; transformed?: string };
   liuyaoReading?: IChingReading;
+  baziInput?: BaziBirthInput;
   chatHistory?: Array<{ role: 'user' | 'assistant'; text: string; timestamp?: string }>;
 }
 

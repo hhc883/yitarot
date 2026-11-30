@@ -8,9 +8,10 @@ import { UserAvatar } from './UserAvatar';
 import { useUser } from '@/lib/auth/use-user';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { PAID_READINGS_ENABLED, READING_COST } from '@/lib/points/constants';
+import { parseBaziBirthInput } from '@/lib/metaphysics/bazi-input';
 import { getSavedReadings, deleteSavedReading, type SavedReading } from '@/lib/storage/reading-history';
 import { MarkdownView } from '@/components/common/MarkdownView';
-import { ChevronDown, ChevronUp, Copy, Check, Trash2, MessageSquare, BookOpen, Gift, Loader2, CreditCard } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, Check, Trash2, MessageSquare, BookOpen, Gift, Loader2, CreditCard, Folder } from 'lucide-react';
 
 interface LedgerEntry {
   id: number;
@@ -41,6 +42,22 @@ const CASE_TYPE_LABELS: Record<SavedReading['type'], { zh: string; en: string }>
   ziwei: { zh: '紫微斗数', en: 'Zi Wei' }
 };
 
+const CASE_FOLDERS: Array<{
+  id: string;
+  zh: string;
+  en: string;
+  types: SavedReading['type'][];
+  showItemTypeBadge?: boolean;
+}> = [
+  { id: 'liuyao', zh: '六爻', en: 'Liu Yao', types: ['liuyao', 'liuyao_vision'], showItemTypeBadge: true },
+  { id: 'bazi', zh: '八字', en: 'BaZi', types: ['bazi'] },
+  { id: 'tarot', zh: '塔罗', en: 'Tarot', types: ['tarot'] },
+  { id: 'meihua', zh: '梅花易数', en: 'Meihua', types: ['meihua'] },
+  { id: 'qimen', zh: '奇门遁甲', en: 'Qimen', types: ['qimen'] },
+  { id: 'liuren', zh: '大六壬', en: 'Liu Ren', types: ['liuren'] },
+  { id: 'ziwei', zh: '紫微斗数', en: 'Zi Wei', types: ['ziwei'] }
+];
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function getCaseRoute(item: SavedReading, lang: string): string | null {
@@ -49,6 +66,9 @@ function getCaseRoute(item: SavedReading, lang: string): string | null {
   }
   if (item.type === 'liuyao' && (item.liuyaoReading || UUID_RE.test(item.id))) {
     return `/${lang}/east/liuyao?session_id=${encodeURIComponent(item.id)}`;
+  }
+  if (item.type === 'bazi' && parseBaziBirthInput(item.baziInput, { defaultMissing: false })) {
+    return `/${lang}/east/bazi?session_id=${encodeURIComponent(item.id)}`;
   }
   return null;
 }
@@ -73,6 +93,36 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
   );
   const [expandedReadingId, setExpandedReadingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const groupedFolders = useMemo(() => {
+    const sorted = [...savedReadings].sort(
+      (a, b) => (new Date(b.timestamp).getTime() || 0) - (new Date(a.timestamp).getTime() || 0)
+    );
+    const knownTypes = new Set(CASE_FOLDERS.flatMap((folder) => folder.types));
+    const folders = CASE_FOLDERS.flatMap((folder) => {
+      const items = sorted.filter((item) => folder.types.includes(item.type));
+      return items.length
+        ? [{
+            id: folder.id,
+            zh: folder.zh,
+            en: folder.en,
+            showItemTypeBadge: Boolean(folder.showItemTypeBadge),
+            items
+          }]
+        : [];
+    });
+    const otherItems = sorted.filter((item) => !knownTypes.has(item.type));
+    if (otherItems.length) {
+      folders.push({
+        id: 'other',
+        zh: '其他',
+        en: 'Other',
+        showItemTypeBadge: true,
+        items: otherItems
+      });
+    }
+    return folders;
+  }, [savedReadings]);
 
   // 卡密兑换状态
   const [redeemCode, setRedeemCode] = useState('');
@@ -419,104 +469,127 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
             </div>
           ) : (
             <div className="divide-y divide-line">
-              {savedReadings.map((item) => {
-                const isExpanded = expandedReadingId === item.id;
-                const isCopied = copiedId === item.id;
-                const typeLabel = CASE_TYPE_LABELS[item.type]?.[isEn ? 'en' : 'zh'] ?? item.type;
-                const caseRoute = getCaseRoute(item, lang);
-                return (
-                  <div key={item.id} className="py-4.5 transition-colors">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-block rounded-full bg-mist px-2.5 py-0.5 text-[11px] font-medium text-ink">
-                            {typeLabel}
-                          </span>
-                          <h3 className="truncate font-serif text-[15px] font-medium text-ink">
-                            {item.title}
-                          </h3>
-                        </div>
-                        {item.question && (
-                          <p className="mt-1 truncate text-[12.5px] text-soft">
-                            {isEn ? 'Inquiry: ' : '事项：'}{item.question}
-                          </p>
-                        )}
-                        <p className="mt-1 text-[11px] font-mono text-whisper">
-                          {formatDateTime(item.timestamp)}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-                        {caseRoute && (
-                          <Link
-                            href={caseRoute}
-                            title={isEn ? 'Resume and continue follow-up' : '打开此卦例/牌例继续提问'}
-                            className="flex h-8 items-center gap-1 rounded-full border border-ink bg-ink text-white px-3 text-[12px] font-medium transition-opacity hover:opacity-85"
-                          >
-                            <MessageSquare className="h-3 w-3" />
-                            <span className="hidden sm:inline">
-                              {isEn ? 'Resume' : '继续提问'}
-                            </span>
-                          </Link>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleCopySaved(item)}
-                          title={isEn ? 'Copy full record' : '复制完整档案'}
-                          className="flex h-8 items-center gap-1 rounded-full border border-line px-3 text-[12px] text-soft transition-colors hover:border-ink/30 hover:text-ink cursor-pointer"
-                        >
-                          {isCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                          <span className="hidden sm:inline">{isCopied ? (isEn ? 'Copied' : '已复制') : (isEn ? 'Copy' : '复制')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSaved(item.id)}
-                          title={isEn ? 'Delete record' : '删除此记录'}
-                          className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-whisper transition-colors hover:border-red-300 hover:text-red-600 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setExpandedReadingId(isExpanded ? null : item.id)}
-                          className="flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-[12px] text-white transition-opacity hover:opacity-80 cursor-pointer"
-                        >
-                          <span>{isExpanded ? (isEn ? 'Collapse' : '收起') : (isEn ? 'View' : '查看完整报告')}</span>
-                          {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                        </button>
-                      </div>
+              {groupedFolders.map((folder) => (
+                <details key={folder.id} className="group">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3.5 text-left transition-colors hover:bg-mist/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink [&::-webkit-details-marker]:hidden">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Folder className="h-4 w-4 shrink-0 text-soft" />
+                      <span className="truncate text-[14px] font-medium text-ink">
+                        {isEn ? folder.en : folder.zh}
+                      </span>
                     </div>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <span className="rounded-full bg-mist px-2.5 py-0.5 font-mono text-[11.5px] text-soft tabular-nums">
+                        {folder.items.length}
+                      </span>
+                      <ChevronDown className="h-4 w-4 text-whisper transition-transform duration-200 group-open:rotate-180" />
+                    </div>
+                  </summary>
 
-                    {isExpanded && (
-                      <div className="mt-4 rounded-xl border border-line bg-mist/30 p-5 animate-in fade-in space-y-4">
-                        <MarkdownView content={item.fullContent} className="text-[13px] sm:text-[13.5px] leading-relaxed text-ink" />
+                  <div className="divide-y divide-line border-t border-line/70 pl-3 sm:pl-6">
+                    {folder.items.map((item) => {
+                      const isExpanded = expandedReadingId === item.id;
+                      const isCopied = copiedId === item.id;
+                      const typeLabel = CASE_TYPE_LABELS[item.type]?.[isEn ? 'en' : 'zh'] ?? item.type;
+                      const caseRoute = getCaseRoute(item, lang);
+                      return (
+                        <div key={item.id} className="py-4 transition-colors">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {folder.showItemTypeBadge && (
+                                  <span className="inline-block rounded-full bg-mist px-2.5 py-0.5 text-[11px] font-medium text-ink">
+                                    {typeLabel}
+                                  </span>
+                                )}
+                                <h3 className="truncate font-serif text-[15px] font-medium text-ink">
+                                  {item.title}
+                                </h3>
+                              </div>
+                              {item.question && (
+                                <p className="mt-1 truncate text-[12.5px] text-soft">
+                                  {isEn ? 'Inquiry: ' : '事项：'}{item.question}
+                                </p>
+                              )}
+                              <p className="mt-1 text-[11px] font-mono text-whisper">
+                                {formatDateTime(item.timestamp)}
+                              </p>
+                            </div>
 
-                        {item.chatHistory && item.chatHistory.length > 0 && (
-                          <div className="border-t border-line pt-4 space-y-3">
-                            <h4 className="flex items-center gap-1.5 font-serif text-[13px] font-semibold text-ink">
-                              <MessageSquare className="h-3.5 w-3.5" />
-                              <span>{isEn ? 'Follow-up Dialogues' : '追问与问答记录'}</span>
-                            </h4>
-                            <div className="space-y-2.5">
-                              {item.chatHistory.map((m, idx) => (
-                                <div
-                                  key={idx}
-                                  className={`rounded-lg p-3 text-xs leading-relaxed ${
-                                    m.role === 'user' ? 'bg-white border border-line text-ink font-medium' : 'bg-mist/80 text-soft'
-                                  }`}
+                            <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:pt-0.5">
+                              {caseRoute && (
+                                <Link
+                                  href={caseRoute}
+                                  title={isEn ? 'Resume and continue follow-up' : '打开此卦例/牌例继续提问'}
+                                  className="flex h-8 items-center gap-1 rounded-full border border-ink bg-ink text-white px-3 text-[12px] font-medium transition-opacity hover:opacity-85"
                                 >
-                                  <span className="font-semibold text-ink mr-1.5">{m.role === 'user' ? (isEn ? 'Q: ' : '问：') : (isEn ? 'A: ' : '答：')}</span>
-                                  <MarkdownView content={m.text} className="inline text-xs" />
-                                </div>
-                              ))}
+                                  <MessageSquare className="h-3 w-3" />
+                                  <span className="hidden sm:inline">
+                                    {isEn ? 'Resume' : '继续提问'}
+                                  </span>
+                                </Link>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleCopySaved(item)}
+                                title={isEn ? 'Copy full record' : '复制完整档案'}
+                                className="flex h-8 items-center gap-1 rounded-full border border-line px-3 text-[12px] text-soft transition-colors hover:border-ink/30 hover:text-ink cursor-pointer"
+                              >
+                                {isCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                                <span className="hidden sm:inline">{isCopied ? (isEn ? 'Copied' : '已复制') : (isEn ? 'Copy' : '复制')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSaved(item.id)}
+                                title={isEn ? 'Delete record' : '删除此记录'}
+                                className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-whisper transition-colors hover:border-red-300 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedReadingId(isExpanded ? null : item.id)}
+                                className="flex h-8 items-center gap-1 rounded-full bg-ink px-3 text-[12px] text-white transition-opacity hover:opacity-80 cursor-pointer"
+                              >
+                                <span>{isExpanded ? (isEn ? 'Collapse' : '收起') : (isEn ? 'View' : '查看完整报告')}</span>
+                                {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                              </button>
                             </div>
                           </div>
-                        )}
-                      </div>
-                    )}
+
+                          {isExpanded && (
+                            <div className="mt-4 rounded-xl border border-line bg-mist/30 p-5 animate-in fade-in space-y-4">
+                              <MarkdownView content={item.fullContent} className="text-[13px] sm:text-[13.5px] leading-relaxed text-ink" />
+
+                              {item.chatHistory && item.chatHistory.length > 0 && (
+                                <div className="border-t border-line pt-4 space-y-3">
+                                  <h4 className="flex items-center gap-1.5 font-serif text-[13px] font-semibold text-ink">
+                                    <MessageSquare className="h-3.5 w-3.5" />
+                                    <span>{isEn ? 'Follow-up Dialogues' : '追问与问答记录'}</span>
+                                  </h4>
+                                  <div className="space-y-2.5">
+                                    {item.chatHistory.map((m, idx) => (
+                                      <div
+                                        key={idx}
+                                        className={`rounded-lg p-3 text-xs leading-relaxed ${
+                                          m.role === 'user' ? 'bg-white border border-line text-ink font-medium' : 'bg-mist/80 text-soft'
+                                        }`}
+                                      >
+                                        <span className="font-semibold text-ink mr-1.5">{m.role === 'user' ? (isEn ? 'Q: ' : '问：') : (isEn ? 'A: ' : '答：')}</span>
+                                        <MarkdownView content={m.text} className="inline text-xs" />
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
+                </details>
+              ))}
             </div>
           )}
         </div>
