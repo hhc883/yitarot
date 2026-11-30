@@ -46,33 +46,35 @@ const CONTENT: Record<'zh' | 'en', PrivacyContent> = {
   zh: {
     eyebrow: 'PRIVACY',
     title: '隐私政策',
-    updated: '最后更新日期：2026-11-12',
+    updated: '最后更新日期：2026-11-30',
     intro: '本页说明 YiTatro 收集哪些信息、如何使用，以及你拥有哪些权利。',
     sections: [
       {
         heading: '我们收集什么信息',
-        body: '我们只收集提供服务所必需的信息：',
+        body: '当你使用 YiTatro 时，我们可能会收集以下信息：',
         items: [
           { term: '邮箱地址' },
           { term: 'Google 账号基本信息（头像、名字）' },
-          { term: '积分和测算记录' }
+          { term: '积分和测算记录' },
+          { term: '页面访问数据（若启用了统计分析标签）' }
         ]
       },
       {
         heading: '信息怎么用',
-        body: '只用于登录、发积分、保存测算记录。我们不会把你的信息出售给第三方。'
+        body: '这些信息用于登录、发放积分、保存测算记录，以及了解网站访问情况。我们不会把你的信息出售给第三方。'
       },
       {
         heading: '第三方服务',
         items: [
           { term: 'Supabase', note: '存账号和积分' },
           { term: 'Google 登录', note: '用于账号登录' },
-          { term: 'Vercel', note: '网站托管' }
+          { term: 'Vercel', note: '网站托管' },
+          { term: 'Google Tag Manager', note: '管理网站标签' }
         ]
       },
       {
         heading: 'Cookie',
-        body: '只用于保持登录状态。'
+        body: 'Cookie 主要用于保持登录状态。网站标签也可能会使用 Cookie。'
       },
       {
         heading: '你的权利',
@@ -88,33 +90,35 @@ const CONTENT: Record<'zh' | 'en', PrivacyContent> = {
   en: {
     eyebrow: 'PRIVACY',
     title: 'Privacy Policy',
-    updated: 'Last updated: 2026-11-12',
+    updated: 'Last updated: 2026-11-30',
     intro: 'This page explains what YiTatro collects, how it is used, and the rights you have.',
     sections: [
       {
         heading: 'What we collect',
-        body: 'We collect only what is needed to provide the service:',
+        body: 'When you use YiTatro, we may collect the following information:',
         items: [
           { term: 'Email address' },
           { term: 'Basic Google account info (avatar, name)' },
-          { term: 'Points and reading records' }
+          { term: 'Points and reading records' },
+          { term: 'Page visit data (if analytics tags are enabled)' }
         ]
       },
       {
         heading: 'How we use it',
-        body: 'Only to sign you in, grant points, and save your reading records. We never sell your information to third parties.'
+        body: 'We use this information to sign you in, grant points, save your reading records, and understand site traffic. We never sell your information to third parties.'
       },
       {
         heading: 'Third-party services',
         items: [
           { term: 'Supabase', note: 'stores accounts and points' },
           { term: 'Google Sign-In', note: 'authentication' },
-          { term: 'Vercel', note: 'hosting' }
+          { term: 'Vercel', note: 'hosting' },
+          { term: 'Google Tag Manager', note: 'manages website tags' }
         ]
       },
       {
         heading: 'Cookies',
-        body: 'Cookies are used only to keep you signed in.'
+        body: 'Cookies are primarily used to keep you signed in. Website tags may also use cookies.'
       },
       {
         heading: 'Your rights',
