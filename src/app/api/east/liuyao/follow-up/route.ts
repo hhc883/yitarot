@@ -9,6 +9,7 @@ import { buildKnowledgeBlock, buildHexSnapshot, buildLiuYaoSystem } from '@/lib/
 import { buildImagerySnapshot } from '@/lib/kb/concepts';
 import { buildFollowUpMessages, ConversationTurn } from '@/lib/llm/conversation';
 import { auditLiuYaoReport } from '@/lib/kb/guard';
+import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 interface FollowUpRequest {
   question: string;
@@ -176,18 +177,21 @@ export async function POST(req: NextRequest) {
       extraPrompt: `${followUpRule}\n\n${langInstruction}`
     });
 
+    const tracker = createReadingUsageTracker(spend.userId, 'liuyao', 'follow_up', req.signal);
     const encoder = new TextEncoder();
     let fullResponseText = '';
 
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of streamLLM({
-            systemInstruction,
-            messages: llmMessages,
-            temperature: 0.7,
-            maxContextChars: 24000
-          })) {
+          for await (const chunk of tracker.track(
+            streamLLM({
+              systemInstruction,
+              messages: llmMessages,
+              temperature: 0.7,
+              maxContextChars: 24000
+            })
+          )) {
             fullResponseText += chunk;
             const data = JSON.stringify({ text: chunk });
             controller.enqueue(encoder.encode(`data: ${data}\n\n`));
@@ -207,6 +211,7 @@ export async function POST(req: NextRequest) {
 
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
+          tracker.complete();
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : '追问解卦异常';
           controller.enqueue(

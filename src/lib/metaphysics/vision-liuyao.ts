@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { markReadingModelComplete } from '@/lib/llm/reading-usage';
 
 export interface VisionLiuYaoRequest {
   imageBase64: string;
@@ -106,6 +107,9 @@ async function* streamDeepSeekVision(opts: {
 
   const decoder = new TextDecoder();
   let buffer = '';
+  let hasNonWhitespace = false;
+  let hasError = false;
+  let hasIncompleteFinish = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -117,14 +121,34 @@ async function* streamDeepSeekVision(opts: {
 
     for (const line of lines) {
       const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data: ')) continue;
+      if (!trimmed) continue;
+      if (trimmed.startsWith('event:') && trimmed.slice(6).trim() === 'error') {
+        hasError = true;
+        continue;
+      }
+      if (!trimmed.startsWith('data: ')) continue;
       const dataStr = trimmed.slice(6).trim();
-      if (dataStr === '[DONE]') return;
+      if (dataStr === '[DONE]') {
+        if (hasNonWhitespace && !hasError && !hasIncompleteFinish) {
+          markReadingModelComplete();
+        }
+        return;
+      }
 
       try {
         const parsed = JSON.parse(dataStr);
+        if (parsed?.error) {
+          hasError = true;
+        }
+        const finishReason = parsed.choices?.[0]?.finish_reason;
+        if (finishReason != null && finishReason !== 'stop') {
+          hasIncompleteFinish = true;
+        }
         const delta = parsed.choices?.[0]?.delta?.content;
         if (delta) {
+          if (typeof delta === 'string' && delta.trim().length > 0) {
+            hasNonWhitespace = true;
+          }
           yield delta;
         }
       } catch {
@@ -197,10 +221,31 @@ export async function* streamVisionLiuYaoReading(
         stream: true
       });
 
+      let hasNonWhitespace = false;
+      let hasCompleted = false;
+      let hasError = false;
+
       for await (const event of stream) {
         if (event.event_type === 'step.delta' && event.delta?.type === 'text') {
-          yield event.delta.text ?? '';
+          const text = event.delta.text ?? '';
+          if (text.trim().length > 0) {
+            hasNonWhitespace = true;
+          }
+          yield text;
+        } else if (event.event_type === 'interaction.completed') {
+          hasCompleted = event.interaction?.status === 'completed';
+        } else if (event.event_type === 'error') {
+          hasError = true;
+        } else if (
+          event.event_type === 'interaction.status_update' &&
+          (event.status === 'failed' || event.status === 'cancelled' || event.status === 'requires_action')
+        ) {
+          hasError = true;
         }
+      }
+
+      if (hasNonWhitespace && hasCompleted && !hasError) {
+        markReadingModelComplete();
       }
       return;
     } catch (err: unknown) {

@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { streamTarotReading, InterpretationRequest } from '@/lib/tarot/ai-interpreter';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
+import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,16 +18,18 @@ export async function POST(req: NextRequest) {
     const spend = await verifyReadingSpend(body.points_ref);
     if (!spend.ok) return pointsErrorResponse(spend.status);
 
+    const tracker = createReadingUsageTracker(spend.userId, 'tarot', 'reading', req.signal);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of streamTarotReading(body)) {
+          for await (const chunk of tracker.track(streamTarotReading(body))) {
             const data = JSON.stringify({ text: chunk });
             controller.enqueue(encoder.encode(`data: ${data}\n\n`));
           }
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
+          tracker.complete();
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : '解读过程异常';
           controller.enqueue(

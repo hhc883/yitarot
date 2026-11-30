@@ -3,6 +3,7 @@ import { calculateBaZi } from '@/lib/metaphysics/bazi';
 import { parseBaziBirthInput } from '@/lib/metaphysics/bazi-input';
 import { streamBaziReading, BaziAiRequest } from '@/lib/metaphysics/east-ai';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
+import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 export async function POST(req: NextRequest) {
   try {
@@ -51,16 +52,18 @@ export async function POST(req: NextRequest) {
       gender: birth.gender,
     };
 
+    const tracker = createReadingUsageTracker(spend.userId, 'bazi', 'reading', req.signal);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of streamBaziReading(baziData, normalizedReq)) {
+          for await (const chunk of tracker.track(streamBaziReading(baziData, normalizedReq))) {
             const data = JSON.stringify({ text: chunk });
             controller.enqueue(encoder.encode(`data: ${data}\n\n`));
           }
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
+          tracker.complete();
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : '推演过程异常';
           controller.enqueue(

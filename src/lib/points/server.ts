@@ -1,11 +1,18 @@
 import { createSupabaseServerClient, getSupabaseUser } from '@/lib/supabase/server';
 import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 
-export interface SpendVerification {
-  ok: boolean;
-  /** HTTP 状态码：401 未登录 / 400 参数非法 / 402 未找到有效扣分记录（未扣分或伪造） */
-  status: number;
-}
+export type SpendVerification =
+  | {
+      ok: true;
+      /** HTTP 状态码：200 校验通过 */
+      status: 200;
+      userId: string;
+    }
+  | {
+      ok: false;
+      /** HTTP 状态码：401 未登录 / 400 参数非法 / 402 未找到有效扣分记录（未扣分或伪造） */
+      status: number;
+    };
 
 /**
  * 测算 API 的服务端二次校验：确认该用户确有一笔 reading_spend 账本记录
@@ -15,7 +22,7 @@ export async function verifyReadingSpend(refId: unknown): Promise<SpendVerificat
   const user = await getSupabaseUser();
   if (!user) return { ok: false, status: 401 };
 
-  if (!PAID_READINGS_ENABLED) return { ok: true, status: 200 };
+  if (!PAID_READINGS_ENABLED) return { ok: true, status: 200, userId: user.id };
 
   if (typeof refId !== 'string' || refId.trim().length === 0 || refId.length > 128) {
     return { ok: false, status: 400 };
@@ -33,7 +40,7 @@ export async function verifyReadingSpend(refId: unknown): Promise<SpendVerificat
   if (error) return { ok: false, status: 500 };
   if (!data) return { ok: false, status: 402 };
 
-  return { ok: true, status: 200 };
+  return { ok: true, status: 200, userId: user.id };
 }
 
 /** 统一的 JSON 错误响应 */

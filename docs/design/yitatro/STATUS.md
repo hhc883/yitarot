@@ -55,6 +55,12 @@
 
 每批完成后更新上面的状态与下一项。本节只保留会影响接手的事实。
 
+- **AI 占卜用量统计接入（2026-11-30，分支 `feat/ai-reading-usage`）**：
+  - 主站与管理后台均在 `feat/ai-reading-usage` 分支开发，新增数据库迁移 `supabase/migrations/20261130000001_ai_reading_usage.sql`。
+  - 仅统计成功完成模型推理的首解（`reading`）与追问（`follow_up`）请求，付费与免费均计入；不存储报告正文，历史记录无法回溯补录。
+  - 本地已验证主站与后台生产构建、主站流式接口的后台写入和失败排除、隔离数据库的汇总与权限、后台筛选和用户详情跳转。
+  - 部署顺序：先执行数据库迁移，再部署主站与管理后台。
+
 - **拆分 Sitemap 落地 `main`（2026-11-27，Antigravity 实现，Codex 验收通过）**：
   - 参照 `fix/divination-audit` 已批准提交 `34b218a` / `3379d6e` 的拆分架构，在当前 `main` 上新增 `src/lib/seo/site-url.ts`、`src/lib/seo/sitemap-xml.ts`、`src/lib/seo/blog-sitemap.ts` 与五个 Route Handler（`src/app/sitemap.xml/route.ts`、`src/app/sitemap-landing.xml/route.ts`、`src/app/sitemap-cards.xml/route.ts`、`src/app/sitemap-blog-zh.xml/route.ts`、`src/app/sitemap-blog-en.xml/route.ts`）；`src/app/robots.ts` 复用 `getSiteUrl()` 归一化尾斜杠并保持仅暴露根 `/sitemap.xml`。
   - `/sitemap-landing.xml` 仅保留当前 `main` 实际存在的独立落地页（含 `/cards` 列表页）与规范的 `/east/relationship/{type}` 页面，排除不存在的 3 个英文指南、博客与卡牌详情页以及已指向其它页面 canonical 的已知别名路由（共排除 26 个已知别名）；`scripts/verify-seo.mjs` 改为校验 5 个 sitemap route。

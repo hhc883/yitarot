@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { streamEastChartReading, type EastChartAiRequest } from '@/lib/metaphysics/east-ai';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
+import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,16 +17,18 @@ export async function POST(req: NextRequest) {
     const spend = await verifyReadingSpend(body.points_ref);
     if (!spend.ok) return pointsErrorResponse(spend.status);
 
+    const tracker = createReadingUsageTracker(spend.userId, body.kind, 'reading', req.signal);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of streamEastChartReading(body)) {
+          for await (const chunk of tracker.track(streamEastChartReading(body))) {
             const data = JSON.stringify({ text: chunk });
             controller.enqueue(encoder.encode(`data: ${data}\n\n`));
           }
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
+          tracker.complete();
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : '推演过程异常';
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: errMsg })}\n\n`));

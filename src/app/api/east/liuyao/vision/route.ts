@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { streamVisionLiuYaoReading } from '@/lib/metaphysics/vision-liuyao';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
+import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 export async function POST(req: NextRequest) {
   try {
@@ -36,21 +37,25 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const tracker = createReadingUsageTracker(spend.userId, 'liuyao', 'reading', req.signal);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of streamVisionLiuYaoReading({
-            imageBase64: base64Data,
-            mimeType,
-            question,
-            lang: lang === 'en' ? 'en' : 'zh'
-          })) {
+          for await (const chunk of tracker.track(
+            streamVisionLiuYaoReading({
+              imageBase64: base64Data,
+              mimeType,
+              question,
+              lang: lang === 'en' ? 'en' : 'zh'
+            })
+          )) {
             const data = JSON.stringify({ text: chunk });
             controller.enqueue(encoder.encode(`data: ${data}\n\n`));
           }
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
+          tracker.complete();
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : '识图解卦过程异常';
           controller.enqueue(

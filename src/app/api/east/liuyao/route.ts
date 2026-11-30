@@ -4,6 +4,7 @@ import { normalizeIChingReading } from '@/lib/metaphysics/iching';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
 import { auditLiuYaoReport } from '@/lib/kb/guard';
 import type { KnowledgeBundle } from '@/lib/kb/types';
+import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const tracker = createReadingUsageTracker(spend.userId, 'liuyao', 'reading', req.signal);
     const encoder = new TextEncoder();
     let fullReportText = '';
 
@@ -39,11 +41,13 @@ export async function POST(req: NextRequest) {
         try {
           let bundle: KnowledgeBundle | undefined;
 
-          for await (const chunk of streamLiuYaoReading(request, {
-            onKnowledge: (b) => {
-              bundle = b;
-            }
-          })) {
+          for await (const chunk of tracker.track(
+            streamLiuYaoReading(request, {
+              onKnowledge: (b) => {
+                bundle = b;
+              }
+            })
+          )) {
             fullReportText += chunk;
             const data = JSON.stringify({ text: chunk });
             controller.enqueue(encoder.encode(`data: ${data}\n\n`));
@@ -63,6 +67,7 @@ export async function POST(req: NextRequest) {
 
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
+          tracker.complete();
         } catch (err: unknown) {
           const errMsg = err instanceof Error ? err.message : '解卦过程异常';
           controller.enqueue(

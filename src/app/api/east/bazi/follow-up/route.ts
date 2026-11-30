@@ -6,6 +6,7 @@ import { analyzeBaziPastEvents, retrieveBaziKnowledge } from '@/lib/kb/bazi/rule
 import { EAST_REFERENCE_RULES_EN, EAST_REFERENCE_RULES_ZH } from '@/lib/kb/east-canon';
 import { buildFollowUpMessages, type ConversationTurn } from '@/lib/llm/conversation';
 import { streamLLM } from '@/lib/llm/adapter';
+import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 const MAX_QUESTION_CHARS = 1000;
 const MAX_REPORT_CHARS = 3000;
@@ -242,20 +243,24 @@ export async function POST(req: NextRequest) {
       budgetChars: FOLLOW_UP_BUDGET_CHARS,
     });
 
+    const tracker = createReadingUsageTracker(user.id, 'bazi', 'follow_up', req.signal);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of streamLLM({
-            systemInstruction,
-            messages,
-            temperature: 0.7,
-            maxContextChars: MAX_CONTEXT_CHARS,
-          })) {
+          for await (const chunk of tracker.track(
+            streamLLM({
+              systemInstruction,
+              messages,
+              temperature: 0.7,
+              maxContextChars: MAX_CONTEXT_CHARS,
+            })
+          )) {
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
           }
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
+          tracker.complete();
         } catch {
           const errMsg = isEn ? 'Follow-up analysis failed. Please try again later.' : '追问推演过程异常，请稍后重试';
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: errMsg })}\n\n`));
