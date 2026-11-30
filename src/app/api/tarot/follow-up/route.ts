@@ -1,8 +1,17 @@
 import { NextRequest } from 'next/server';
+import { getSupabaseUser } from '@/lib/supabase/server';
 import { streamTarotFollowUp, TarotFollowUpRequest } from '@/lib/tarot/ai-interpreter';
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await getSupabaseUser();
+    if (!user) {
+      return new Response(JSON.stringify({ error: 'unauthenticated' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
     const body = (await req.json()) as TarotFollowUpRequest;
 
     if (!body.followUpQuestion?.trim()) {

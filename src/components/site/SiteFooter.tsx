@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { CONTAINER } from './constants';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 
 /** 首页 / 东·西 Landing 的极简页脚（黑白中性） */
 export function SiteFooter({ lang = 'zh' }: { lang?: string }) {
@@ -8,7 +9,9 @@ export function SiteFooter({ lang = 'zh' }: { lang?: string }) {
     { href: `/${lang}/east`, zh: '易经与八字', en: 'I Ching & BaZi' },
     { href: `/${lang}/west`, zh: '塔罗', en: 'Tarot' },
     { href: `/${lang}/blog`, zh: '指南', en: 'Learn' },
-    { href: `/${lang}/pricing`, zh: '积分方案', en: 'Pricing' },
+    ...(PAID_READINGS_ENABLED
+      ? [{ href: `/${lang}/pricing`, zh: '积分方案', en: 'Pricing' }]
+      : []),
     {
       href: `/${lang}/privacy`,
       zh: '隐私政策',

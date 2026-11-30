@@ -1,4 +1,5 @@
 import { RELATIONSHIP_CONFIGS } from '@/lib/metaphysics/relationship';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 import {
   createXmlResponse,
   getSiteUrl,
@@ -33,7 +34,7 @@ const BILINGUAL_LANDING_ROUTES = [
   '/fortune/yearly',
   '/cards',
   '/spreads',
-  '/pricing',
+  ...(PAID_READINGS_ENABLED ? ['/pricing'] : []),
 ] as const;
 
 /**

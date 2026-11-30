@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { YinYangFish } from '@/components/common/YinYangFish';
 import { getDictionary } from '@/lib/i18n/dict';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 
 export function TarotFooter({ lang = 'zh' }: { lang?: string }) {
   const d = getDictionary(lang);
@@ -90,13 +91,17 @@ export function TarotFooter({ lang = 'zh' }: { lang?: string }) {
 
           {/* 会员与支持 */}
           <div>
-            <h4 className="font-serif font-bold text-sm text-[#171717] mb-3">{f.membership}</h4>
+            <h4 className="font-serif font-bold text-sm text-[#171717] mb-3">
+              {PAID_READINGS_ENABLED ? f.membership : (lang === 'en' ? 'Support' : '支持与隐私')}
+            </h4>
             <ul className="space-y-2 text-xs">
-              <li>
-                <Link href={`/${lang}/pricing`} className="hover:text-[#171717] transition-colors">
-                  {f.pricing}
-                </Link>
-              </li>
+              {PAID_READINGS_ENABLED ? (
+                <li>
+                  <Link href={`/${lang}/pricing`} className="hover:text-[#171717] transition-colors">
+                    {f.pricing}
+                  </Link>
+                </li>
+              ) : null}
               <li>
                 <Link href={`/${lang}/privacy`} className="hover:text-[#171717] transition-colors">
                   {lang === 'en' ? 'Privacy Policy' : '隐私政策'}

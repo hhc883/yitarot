@@ -14,11 +14,9 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 积分校验：若启用积分网关，校验本次测算
-    if (points_ref) {
-      const spend = await verifyReadingSpend(points_ref);
-      if (!spend.ok) return pointsErrorResponse(spend.status);
-    }
+    // 积分校验：统一校验登录态与积分扣减（免费模式下仅校验登录）
+    const spend = await verifyReadingSpend(points_ref);
+    if (!spend.ok) return pointsErrorResponse(spend.status);
 
     // 解析 Data URL: data:image/png;base64,xxxx
     let mimeType = 'image/png';

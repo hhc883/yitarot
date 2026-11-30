@@ -1,3 +1,6 @@
+/** 是否启用付费测算（默认 false 为免费模式；设为 'true' 并重新部署即可恢复扣分与充值校验） */
+export const PAID_READINGS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_PAID_READINGS === 'true';
+
 /** 每次测算消耗的积分 */
 export const READING_COST = 10;
 /** 每次对卦象追问消耗的积分 */

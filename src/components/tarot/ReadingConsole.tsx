@@ -11,7 +11,7 @@ import { ShareCardModal } from './ShareCardModal';
 import { ArrowRight } from 'lucide-react';
 import { ReaderAvatarIcon } from '@/components/icons/QiIcons';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
-import { READING_COST } from '@/lib/points/constants';
+import { PAID_READINGS_ENABLED, READING_COST } from '@/lib/points/constants';
 import { getSavedReadings } from '@/lib/storage/reading-history';
 
 interface CategoryItem {
@@ -470,9 +470,13 @@ function ReadingConsoleInner({
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <p className="text-center text-[11px] text-[#52525B] mt-2">
-                  {isEn
-                    ? `Sign-in required · Costs ${READING_COST} points · Next: shuffle and pick cards`
-                    : `需登录 · 每次消耗 ${READING_COST} 积分 · 下一步：洗牌与逐一选牌`}
+                  {PAID_READINGS_ENABLED
+                    ? isEn
+                      ? `Sign-in required · Costs ${READING_COST} points · Next: shuffle and pick cards`
+                      : `需登录 · 每次消耗 ${READING_COST} 积分 · 下一步：洗牌与逐一选牌`
+                    : isEn
+                      ? 'Sign-in required · Free AI reading · Next: shuffle and pick cards'
+                      : '需登录 · 免费 AI 测算 · 下一步：洗牌与逐一选牌'}
                 </p>
               </div>
             </form>

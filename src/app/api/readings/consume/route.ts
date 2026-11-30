@@ -1,6 +1,11 @@
 import { NextRequest } from 'next/server';
 import { createSupabaseServerClient, getSupabaseUser } from '@/lib/supabase/server';
-import { READING_COST, getCostForType, isReadingType } from '@/lib/points/constants';
+import {
+  PAID_READINGS_ENABLED,
+  READING_COST,
+  getCostForType,
+  isReadingType
+} from '@/lib/points/constants';
 
 /**
  * POST /api/readings/consume —— 测算前扣 10 积分（幂等）。
@@ -34,6 +39,13 @@ export async function POST(req: NextRequest) {
     typeof body.ref_id === 'string' && body.ref_id.trim().length > 0 && body.ref_id.length <= 128
       ? body.ref_id.trim()
       : `reading:${user.id}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+
+  if (!PAID_READINGS_ENABLED) {
+    return new Response(
+      JSON.stringify({ status: 'ok', ref_id: refId }),
+      { headers: { 'Content-Type': 'application/json' } }
+    );
+  }
 
   const supabase = await createSupabaseServerClient();
 

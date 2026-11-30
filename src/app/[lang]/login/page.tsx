@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { LoginForm } from '@/components/site/LoginForm';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 import { buildLocalizedMetadata } from '@/lib/seo/metadata';
 
 export const instant = false;
@@ -22,9 +23,13 @@ export async function generateMetadata({
     lang,
     routePath: '/login',
     title: isEn ? 'Sign In' : '登录 YiTatro',
-    description: isEn
-      ? 'Sign in to YiTatro to sync your points and divination history.'
-      : '登录 YiTatro 同步积分权益与历史排盘占卜记录。',
+    description: PAID_READINGS_ENABLED
+      ? isEn
+        ? 'Sign in to YiTatro to sync your points and divination history.'
+        : '登录 YiTatro 同步积分权益与历史排盘占卜记录。'
+      : isEn
+        ? 'Sign in to YiTatro for free AI readings and to sync your divination history.'
+        : '登录 YiTatro 开始免费 AI 测算并同步历史排盘占卜记录。',
     noIndex: true
   });
 }

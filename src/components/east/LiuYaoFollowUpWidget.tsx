@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Sparkles, Send, ShieldCheck, User } from 'lucide-react';
 import { IChingReading } from '@/lib/metaphysics/iching';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 import { MarkdownView } from '@/components/common/MarkdownView';
 import { SaveCaseButton } from '@/components/common/SaveCaseButton';
 import type { SavedReading } from '@/lib/storage/reading-history';
@@ -244,10 +245,18 @@ export function LiuYaoFollowUpWidget({
           </div>
         </div>
 
-        {/* 积分标签与显式保存 */}
+        {/* 积分/免费标签与显式保存 */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1 text-[11px] font-mono bg-white border border-[#E4E4E7] text-[#52525B] px-2.5 py-1 rounded-full shadow-2xs">
-            <span>{isEn ? '2 pts per inquiry' : '每次追问 2 积分'}</span>
+            <span>
+              {PAID_READINGS_ENABLED
+                ? isEn
+                  ? '2 pts per inquiry'
+                  : '每次追问 2 积分'
+                : isEn
+                  ? 'Free follow-up'
+                  : '免费追问'}
+            </span>
           </span>
           {isReportReady && (cleanReport || Boolean(savedCaseId || sessionId)) && (
             <SaveCaseButton
@@ -365,7 +374,9 @@ export function LiuYaoFollowUpWidget({
             placeholder={
               isEn
                 ? 'Ask a specific follow-up about this hexagram...'
-                : '追问卦象细节（每次扣 2 积分）...'
+                : PAID_READINGS_ENABLED
+                  ? '追问卦象细节（每次扣 2 积分）...'
+                  : '针对此卦继续追问细节...'
             }
             disabled={isAnswering}
             className="w-full h-11 pl-4 pr-10 text-xs sm:text-sm bg-white border border-[#E4E4E7] rounded-2xl text-[#171717] placeholder:text-[#A1A1AA] focus:outline-none focus:border-[#171717] transition-all"
@@ -378,7 +389,19 @@ export function LiuYaoFollowUpWidget({
           className="h-11 px-5 rounded-2xl bg-[#171717] hover:bg-[#333333] text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-all disabled:opacity-40 cursor-pointer shadow-sm shrink-0"
         >
           <Send size={14} />
-          <span>{isAnswering ? (isEn ? 'Thinking...' : '推演中...') : (isEn ? 'Ask (-2)' : '追问 (-2)')}</span>
+          <span>
+            {isAnswering
+              ? isEn
+                ? 'Thinking...'
+                : '推演中...'
+              : PAID_READINGS_ENABLED
+                ? isEn
+                  ? 'Ask (-2)'
+                  : '追问 (-2)'
+                : isEn
+                  ? 'Ask'
+                  : '追问'}
+          </span>
         </button>
       </form>
     </div>

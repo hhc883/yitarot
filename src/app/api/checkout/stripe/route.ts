@@ -1,4 +1,5 @@
 import { getSupabaseUser } from '@/lib/supabase/server';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 import { createStripeCheckoutSession, isStripeConfigured } from '@/lib/payments/stripe';
 import { isPaymentTier } from '@/lib/payments/catalog';
 import { noStore, objectRecord } from '@/lib/payments/shared';
@@ -8,6 +9,7 @@ export async function POST(req: Request) {
     Response.json(body, { status, headers: noStore });
   const user = await getSupabaseUser();
   if (!user) return send({ error: 'unauthenticated' }, 401);
+  if (!PAID_READINGS_ENABLED) return send({ error: 'payments_paused' }, 503);
   const body = objectRecord(await req.json().catch(() => null));
   if (!body) return send({ error: 'invalid_json' }, 400);
   if (!isPaymentTier(body.points)) return send({ error: 'invalid_tier' }, 400);

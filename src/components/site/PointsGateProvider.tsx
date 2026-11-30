@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { READING_COST } from '@/lib/points/constants';
+import { PAID_READINGS_ENABLED, READING_COST } from '@/lib/points/constants';
 
 type ConsumeResult = { ok: true; ref_id: string } | { ok: false };
 
@@ -66,16 +66,35 @@ export function PointsGateProvider({ children }: { children: React.ReactNode }) 
       }
 
       if (res.status === 402) {
-        const data = (await res.json().catch(() => ({}))) as { balance?: number; need?: number };
-        setModal({
-          kind: 'insufficient',
-          balance: data.balance ?? 0,
-          need: data.need ?? READING_COST
-        });
+        if (PAID_READINGS_ENABLED) {
+          const data = (await res.json().catch(() => ({}))) as { balance?: number; need?: number };
+          setModal({
+            kind: 'insufficient',
+            balance: data.balance ?? 0,
+            need: data.need ?? READING_COST
+          });
+        } else {
+          setModal({
+            kind: 'error',
+            message:
+              lang === 'en'
+                ? 'Reading service is temporarily unavailable, please retry.'
+                : '测算服务暂时不可用，请稍后重试。'
+          });
+        }
         return { ok: false };
       }
 
-      setModal({ kind: 'error', message: lang === 'en' ? 'Points service is unavailable, please retry.' : '积分服务暂时不可用，请稍后重试。' });
+      setModal({
+        kind: 'error',
+        message: PAID_READINGS_ENABLED
+          ? lang === 'en'
+            ? 'Points service is unavailable, please retry.'
+            : '积分服务暂时不可用，请稍后重试。'
+          : lang === 'en'
+            ? 'Reading service is temporarily unavailable, please retry.'
+            : '测算服务暂时不可用，请稍后重试。'
+      });
       return { ok: false };
     } catch {
       setModal({ kind: 'error', message: lang === 'en' ? 'Network hiccup, please retry.' : '网络波动，请稍后重试。' });
@@ -117,7 +136,19 @@ export function PointsGateProvider({ children }: { children: React.ReactNode }) 
           onClick={close}
           role="dialog"
           aria-modal="true"
-          aria-label={isEn ? 'Not enough points' : '积分不足'}
+          aria-label={
+            modal.kind === 'insufficient'
+              ? isEn
+                ? 'Not enough points'
+                : '积分不足'
+              : modal.kind === 'login'
+                ? isEn
+                  ? 'Sign in required'
+                  : '请先登录'
+                : isEn
+                  ? 'Notice'
+                  : '提示'
+          }
         >
           <div
             className="w-full max-w-[400px] rounded-[16px] bg-white p-8"
@@ -155,9 +186,13 @@ export function PointsGateProvider({ children }: { children: React.ReactNode }) 
                   ? `This reading needs ${modal.need} points, you currently have ${modal.balance}.`
                   : `本次测算需要 ${modal.need} 积分，你当前只有 ${modal.balance} 积分。`
                 : modal.kind === 'login'
-                  ? isEn
-                    ? 'Sign in to claim your daily free points and start readings.'
-                    : '登录后即可领取每日积分并开始测算。'
+                  ? PAID_READINGS_ENABLED
+                    ? isEn
+                      ? 'Sign in to claim your daily free points and start readings.'
+                      : '登录后即可领取每日积分并开始测算。'
+                    : isEn
+                      ? 'Sign in to start your free AI readings and save your history.'
+                      : '登录后即可免费开始 AI 测算并保存记录。'
                   : modal.message}
             </p>
 
@@ -171,13 +206,15 @@ export function PointsGateProvider({ children }: { children: React.ReactNode }) 
                   >
                     {isEn ? 'Claim today’s points' : '去领取今日积分'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => go(`/${lang}/pricing`)}
-                    className="h-11 w-full rounded-full border border-ink bg-white text-[13.5px] text-ink transition-colors hover:bg-mist"
-                  >
-                    {isEn ? 'Buy points' : '去购买积分'}
-                  </button>
+                  {PAID_READINGS_ENABLED ? (
+                    <button
+                      type="button"
+                      onClick={() => go(`/${lang}/pricing`)}
+                      className="h-11 w-full rounded-full border border-ink bg-white text-[13.5px] text-ink transition-colors hover:bg-mist"
+                    >
+                      {isEn ? 'Buy points' : '去购买积分'}
+                    </button>
+                  ) : null}
                 </>
               ) : modal.kind === 'login' ? (
                 <>
@@ -188,13 +225,15 @@ export function PointsGateProvider({ children }: { children: React.ReactNode }) 
                   >
                     {isEn ? 'Sign in' : '去登录'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => go(`/${lang}/pricing`)}
-                    className="h-11 w-full rounded-full border border-ink bg-white text-[13.5px] text-ink transition-colors hover:bg-mist"
-                  >
-                    {isEn ? 'Buy points' : '去购买积分'}
-                  </button>
+                  {PAID_READINGS_ENABLED ? (
+                    <button
+                      type="button"
+                      onClick={() => go(`/${lang}/pricing`)}
+                      className="h-11 w-full rounded-full border border-ink bg-white text-[13.5px] text-ink transition-colors hover:bg-mist"
+                    >
+                      {isEn ? 'Buy points' : '去购买积分'}
+                    </button>
+                  ) : null}
                 </>
               ) : (
                 <button

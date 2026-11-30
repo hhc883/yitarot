@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -100,7 +101,10 @@ export function LoginForm({ lang = 'zh' }: { lang?: string }) {
   // 已登录用户回到发起登录的页面；展示回调失败标记
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const target = params.get('from') === 'pricing' ? `/${lang}/pricing` : `/${lang}/account`;
+    const target =
+      PAID_READINGS_ENABLED && params.get('from') === 'pricing'
+        ? `/${lang}/pricing`
+        : `/${lang}/account`;
     if (params.get('error') === 'auth') {
       const timer = window.setTimeout(() => {
         setError(isEn ? 'Sign-in failed, please try again.' : '登录失败，请重试。');
@@ -123,8 +127,10 @@ export function LoginForm({ lang = 'zh' }: { lang?: string }) {
   }, [supabase, router, lang, isEn]);
 
   function destinationAfterLogin() {
-    return new URLSearchParams(window.location.search).get('from') === 'pricing'
-      ? `/${lang}/pricing` : `/${lang}/account`;
+    return PAID_READINGS_ENABLED &&
+      new URLSearchParams(window.location.search).get('from') === 'pricing'
+      ? `/${lang}/pricing`
+      : `/${lang}/account`;
   }
   const handleGoogle = async () => {
     setError('');
@@ -210,7 +216,13 @@ export function LoginForm({ lang = 'zh' }: { lang?: string }) {
           {isEn ? 'Welcome back' : '欢迎回来'}
         </h1>
         <p className="mt-2 text-center text-[13px] text-soft">
-          {isEn ? 'Sign in to continue your readings.' : '登录后继续你的测算与积分。'}
+          {PAID_READINGS_ENABLED
+            ? isEn
+              ? 'Sign in to continue your readings.'
+              : '登录后继续你的测算与积分。'
+            : isEn
+              ? 'Sign in to continue your free readings.'
+              : '登录后继续你的免费测算与档案。'}
         </p>
 
         {/* Google 登录 */}

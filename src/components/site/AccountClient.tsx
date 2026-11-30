@@ -7,7 +7,7 @@ import { CONTAINER } from './constants';
 import { UserAvatar } from './UserAvatar';
 import { useUser } from '@/lib/auth/use-user';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
-import { READING_COST } from '@/lib/points/constants';
+import { PAID_READINGS_ENABLED, READING_COST } from '@/lib/points/constants';
 import { getSavedReadings, deleteSavedReading, type SavedReading } from '@/lib/storage/reading-history';
 import { MarkdownView } from '@/components/common/MarkdownView';
 import { ChevronDown, ChevronUp, Copy, Check, Trash2, MessageSquare, BookOpen, Gift, Loader2, CreditCard } from 'lucide-react';
@@ -287,67 +287,81 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
             {balance}
           </p>
         </div>
-        <Link
-          href={`/${lang}/pricing`}
-          className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-ink px-6 text-[13px] font-medium text-white transition-opacity hover:opacity-85 sm:w-auto"
-        >
-          <CreditCard className="h-3.5 w-3.5" />
-          <span>{isEn ? 'Buy points' : '购买充值积分'}</span>
-        </Link>
+        {PAID_READINGS_ENABLED ? (
+          <Link
+            href={`/${lang}/pricing`}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-ink px-6 text-[13px] font-medium text-white transition-opacity hover:opacity-85 sm:w-auto"
+          >
+            <CreditCard className="h-3.5 w-3.5" />
+            <span>{isEn ? 'Buy points' : '购买充值积分'}</span>
+          </Link>
+        ) : null}
       </div>
 
       {/* 每日领取 */}
-      <div className="mkt-rise mkt-rise-2 mt-8 rounded-[14px] border border-line bg-white p-6 sm:p-8">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-[16px] font-semibold text-ink">
-              {isEn ? 'Daily claim' : '每日领取'}
-            </h2>
-            <p className="mt-1.5 text-[13px] text-soft">
-              {isEn
-                ? `Claim ${READING_COST} free points today, resets at midnight (UTC+8).`
-                : `今日可领 ${READING_COST} 积分，北京时间每日 00:00 重置。`}
-            </p>
-            {claimError ? <p className="mt-1.5 text-[12px] text-[#B84034]">{claimError}</p> : null}
-          </div>
+      {PAID_READINGS_ENABLED ? (
+        <div className="mkt-rise mkt-rise-2 mt-8 rounded-[14px] border border-line bg-white p-6 sm:p-8">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-[16px] font-semibold text-ink">
+                {isEn ? 'Daily claim' : '每日领取'}
+              </h2>
+              <p className="mt-1.5 text-[13px] text-soft">
+                {isEn
+                  ? `Claim ${READING_COST} free points today, resets at midnight (UTC+8).`
+                  : `今日可领 ${READING_COST} 积分，北京时间每日 00:00 重置。`}
+              </p>
+              {claimError ? <p className="mt-1.5 text-[12px] text-[#B84034]">{claimError}</p> : null}
+            </div>
 
-          <button
-            type="button"
-            onClick={handleClaim}
-            disabled={claiming || dailyClaimed}
-            className={`inline-flex h-11 shrink-0 items-center justify-center rounded-full px-6 text-[13px] transition-opacity sm:w-auto ${
-              dailyClaimed
-                ? 'cursor-default bg-mist text-whisper'
-                : 'bg-ink text-white hover:opacity-80 disabled:opacity-50'
-            }`}
-          >
-            {dailyClaimed
-              ? isEn
-                ? 'Claimed today'
-                : '今日已领取'
-              : claiming
+            <button
+              type="button"
+              onClick={handleClaim}
+              disabled={claiming || dailyClaimed}
+              className={`inline-flex h-11 shrink-0 items-center justify-center rounded-full px-6 text-[13px] transition-opacity sm:w-auto ${
+                dailyClaimed
+                  ? 'cursor-default bg-mist text-whisper'
+                  : 'bg-ink text-white hover:opacity-80 disabled:opacity-50'
+              }`}
+            >
+              {dailyClaimed
                 ? isEn
-                  ? 'Claiming…'
-                  : '领取中…'
-                : isEn
-                  ? `Claim ${READING_COST} points`
-                  : `领取今日 ${READING_COST} 积分`}
-          </button>
+                  ? 'Claimed today'
+                  : '今日已领取'
+                : claiming
+                  ? isEn
+                    ? 'Claiming…'
+                    : '领取中…'
+                  : isEn
+                    ? `Claim ${READING_COST} points`
+                    : `领取今日 ${READING_COST} 积分`}
+            </button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* 卡密兑换区 */}
       <div className="mkt-rise mkt-rise-2 mt-6 rounded-[14px] border border-line bg-white p-6 sm:p-8">
         <div className="flex items-center gap-2">
           <Gift className="h-4 w-4 text-ink" />
           <h2 className="text-[16px] font-semibold text-ink">
-            {isEn ? 'Redeem code' : '卡密 / 礼品兑换码充值'}
+            {PAID_READINGS_ENABLED
+              ? isEn
+                ? 'Redeem code'
+                : '卡密 / 礼品兑换码充值'
+              : isEn
+                ? 'Redeem existing code'
+                : '已有兑换码兑换'}
           </h2>
         </div>
         <p className="mt-1.5 text-[13px] text-soft">
-          {isEn
-            ? 'Enter your 16-character code to add points to your account instantly.'
-            : '输入已获得的官方兑换码，为当前账户增加积分。'}
+          {PAID_READINGS_ENABLED
+            ? isEn
+              ? 'Enter your 16-character code to add points to your account instantly.'
+              : '输入已获得的官方兑换码，为当前账户增加积分。'
+            : isEn
+              ? 'Enter an already-issued code to add it to your existing balance.'
+              : '如有已发放的官方兑换码，仍可在此输入兑换并计入账户余额。'}
         </p>
 
         <form onSubmit={handleRedeem} className="mt-4 flex flex-col gap-3 sm:flex-row max-w-[600px]">

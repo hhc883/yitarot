@@ -1,4 +1,5 @@
 import { createSupabaseServerClient, getSupabaseUser } from '@/lib/supabase/server';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 
 export interface SpendVerification {
   ok: boolean;
@@ -13,6 +14,8 @@ export interface SpendVerification {
 export async function verifyReadingSpend(refId: unknown): Promise<SpendVerification> {
   const user = await getSupabaseUser();
   if (!user) return { ok: false, status: 401 };
+
+  if (!PAID_READINGS_ENABLED) return { ok: true, status: 200 };
 
   if (typeof refId !== 'string' || refId.trim().length === 0 || refId.length > 128) {
     return { ok: false, status: 400 };

@@ -3,6 +3,7 @@
 import React, { useState, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 
 interface SubNavItem {
   titleZh: string;
@@ -236,13 +237,17 @@ export function TarotNavbar({ lang = 'zh' }: { lang?: string }) {
           descEn: 'Practical guidance & insights',
           href: `/${lang}/blog`
         },
-        {
-          titleZh: '会员订阅',
-          titleEn: 'Membership Plans',
-          descZh: '透明订阅体系与高阶权益',
-          descEn: 'Subscription plans & benefits',
-          href: `/${lang}/pricing`
-        }
+        ...(PAID_READINGS_ENABLED
+          ? [
+              {
+                titleZh: '会员订阅',
+                titleEn: 'Membership Plans',
+                descZh: '透明订阅体系与高阶权益',
+                descEn: 'Subscription plans & benefits',
+                href: `/${lang}/pricing`
+              }
+            ]
+          : [])
       ]
     }
   ];

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { CONTAINER } from './constants';
 import { useUser } from '@/lib/auth/use-user';
+import { PAID_READINGS_ENABLED } from '@/lib/points/constants';
 import { UserAvatar } from './UserAvatar';
 
 interface NavItem {
@@ -210,10 +211,12 @@ export function SiteNavbar({ lang = 'zh' }: { lang?: string }) {
                 className="flex min-h-[44px] items-center gap-2.5 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
                 title={user.email}
               >
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E4E7] px-3 py-1.5 text-[12.5px] text-[#171717] tabular-nums">
-                  <span className="text-[10px] leading-none" aria-hidden="true">◆</span>
-                  <span>{balance}</span>
-                </span>
+                {PAID_READINGS_ENABLED ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E4E7] px-3 py-1.5 text-[12.5px] text-[#171717] tabular-nums">
+                    <span className="text-[10px] leading-none" aria-hidden="true">◆</span>
+                    <span>{balance}</span>
+                  </span>
+                ) : null}
                 <UserAvatar user={user} />
               </Link>
             ) : userLoading ? (
@@ -221,7 +224,9 @@ export function SiteNavbar({ lang = 'zh' }: { lang?: string }) {
                 className="flex min-h-[44px] items-center gap-2.5"
                 aria-hidden="true"
               >
-                <span className="h-[30px] w-14 animate-pulse rounded-full bg-[#F4F4F5]" />
+                {PAID_READINGS_ENABLED ? (
+                  <span className="h-[30px] w-14 animate-pulse rounded-full bg-[#F4F4F5]" />
+                ) : null}
                 <span className="h-8 w-8 animate-pulse rounded-full bg-[#F4F4F5]" />
               </div>
             ) : (
@@ -234,8 +239,8 @@ export function SiteNavbar({ lang = 'zh' }: { lang?: string }) {
             )}
           </div>
 
-          {/* 移动端：余额胶囊（登录后显示） */}
-          {user ? (
+          {/* 移动端：余额胶囊（登录后显示，仅付费模式） */}
+          {PAID_READINGS_ENABLED && user ? (
             <Link
               href={`/${lang}/account`}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E4E4E7] px-3 py-1 text-[12px] text-[#171717] tabular-nums lg:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
@@ -310,7 +315,9 @@ export function SiteNavbar({ lang = 'zh' }: { lang?: string }) {
                 <UserAvatar user={user} size={32} />
                 <span className="flex flex-col leading-tight">
                   <span className="text-[13px] font-medium text-[#171717]">{user.email}</span>
-                  <span className="text-[12px] text-[#52525B]">◆ {balance}</span>
+                  {PAID_READINGS_ENABLED ? (
+                    <span className="text-[12px] text-[#52525B]">◆ {balance}</span>
+                  ) : null}
                 </span>
               </div>
               <span className="text-[12px] text-[#52525B]" aria-hidden="true">→</span>
