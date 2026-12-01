@@ -7,6 +7,12 @@ import { EAST_REFERENCE_RULES_EN, EAST_REFERENCE_RULES_ZH } from '@/lib/kb/east-
 import { buildFollowUpMessages, type ConversationTurn } from '@/lib/llm/conversation';
 import { streamLLM } from '@/lib/llm/adapter';
 import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
+import {
+  getBaziFollowUpScopeMessage,
+  getBaziFollowUpScopePrompt,
+  isStandaloneWebTermQuestion,
+  streamBaziFollowUpAnswer,
+} from '@/lib/llm/bazi-follow-up-scope';
 
 const MAX_QUESTION_CHARS = 1000;
 const MAX_REPORT_CHARS = 3000;
@@ -153,6 +159,8 @@ function buildBaziFollowUpSystem(
 
 ${EAST_REFERENCE_RULES_EN}
 
+${getBaziFollowUpScopePrompt(true)}
+
 [Follow-Up Guidelines]
 1. Answer the user's specific follow-up question directly in English.
 2. Ground your analysis in the actual computed chart facts (Four Pillars, Ten Gods, Five Elements, DaYun/LiuNian cycles) below and ONLY cite reference IDs present in the [Knowledge Base] below.
@@ -167,6 +175,8 @@ ${kbBlock}`;
   return `你是一位精通《穷通宝鉴》《子平真栓》《滴天髓》《渊海子平》的正统子平八字命理宗师（YiTatro 全息推演架构）。
 
 ${EAST_REFERENCE_RULES_ZH}
+
+${getBaziFollowUpScopePrompt(false)}
 
 【追问答疑准则】
 1. 使用简体中文直接、聚焦地回答求问者的具体追问。
@@ -219,6 +229,27 @@ export async function POST(req: NextRequest) {
       return jsonError(isEn ? 'Invalid birth date or time parameters' : '出生日期时间参数无效', 400);
     }
 
+    const encoder = new TextEncoder();
+    const sseHeaders = {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+    };
+    const sendText = (controller: ReadableStreamDefaultController<Uint8Array>, text: string) => {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text })}\n\n`));
+    };
+
+    if (isStandaloneWebTermQuestion(question)) {
+      const redirectStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          sendText(controller, getBaziFollowUpScopeMessage(isEn));
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(redirectStream, { headers: sseHeaders });
+    }
+
     const baziData = calculateBaZi(
       birth.year,
       birth.month,
@@ -244,23 +275,36 @@ export async function POST(req: NextRequest) {
     });
 
     const tracker = createReadingUsageTracker(user.id, 'bazi', 'follow_up', req.signal);
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream({
+
+    const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
-          for await (const chunk of tracker.track(
-            streamLLM({
-              systemInstruction,
-              messages,
-              temperature: 0.7,
-              maxContextChars: MAX_CONTEXT_CHARS,
-            })
+          let hasAcceptedText = false;
+
+          for await (const chunk of streamBaziFollowUpAnswer(
+            tracker.track(
+              streamLLM({
+                systemInstruction,
+                messages,
+                temperature: 0.7,
+                maxContextChars: MAX_CONTEXT_CHARS,
+              })
+            )
           )) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
+            hasAcceptedText = true;
+            sendText(controller, chunk);
           }
+
+          if (hasAcceptedText) {
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+            tracker.complete();
+            return;
+          }
+
+          sendText(controller, getBaziFollowUpScopeMessage(isEn));
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
-          tracker.complete();
         } catch {
           const errMsg = isEn ? 'Follow-up analysis failed. Please try again later.' : '追问推演过程异常，请稍后重试';
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: errMsg })}\n\n`));
@@ -269,13 +313,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache, no-transform',
-        'Connection': 'keep-alive',
-      },
-    });
+    return new Response(stream, { headers: sseHeaders });
   } catch {
     return jsonError(isEn ? 'Internal server error' : '服务器内部错误，请稍后重试', 500);
   }
