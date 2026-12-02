@@ -1,11 +1,27 @@
 import { NextRequest } from 'next/server';
 import { getSupabaseUser } from '@/lib/supabase/server';
-import { calculateBaZi, type BaZiCalculationResult, type PillarData } from '@/lib/metaphysics/bazi';
-import { parseBaziBirthInput, type BaziBirthInput } from '@/lib/metaphysics/bazi-input';
-import { analyzeBaziPastEvents, retrieveBaziKnowledge } from '@/lib/kb/bazi/rules';
-import { EAST_REFERENCE_RULES_EN, EAST_REFERENCE_RULES_ZH } from '@/lib/kb/east-canon';
+import { calculateBaZi, type BaZiCalculationResult } from '@/lib/metaphysics/bazi';
+import { parseBaziBirthInput } from '@/lib/metaphysics/bazi-input';
+import {
+  analyzeBaziV2,
+  BAZI_V2_REFERENCE_RULES_EN,
+  BAZI_V2_REFERENCE_RULES_ZH,
+  type BaziAdjudicationBundle,
+} from '@/lib/kb-v2/bazi';
 import { buildFollowUpMessages, type ConversationTurn } from '@/lib/llm/conversation';
 import { streamLLM } from '@/lib/llm/adapter';
+import {
+  getBaziFollowUpScopeMessage,
+  getBaziFollowUpScopePrompt,
+} from '@/lib/llm/bazi-follow-up-scope';
+import {
+  BAZI_INITIAL_QUESTION_MAX_CHARS,
+  hasBaziPromptMarker,
+  isBaziQuestionBlockedBeforeModel,
+  parseOptionalBaziQuestion,
+  sanitizeUntrustedBaziQuestion,
+  streamBaziScopedAnswer,
+} from '@/lib/llm/bazi-scoped-question';
 import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 const MAX_QUESTION_CHARS = 1000;
@@ -18,6 +34,7 @@ const MAX_CONTEXT_CHARS = 24000;
 interface BaziFollowUpBody {
   birth?: unknown;
   question?: unknown;
+  initialQuestion?: unknown;
   report?: unknown;
   history?: unknown;
   lang?: unknown;
@@ -31,12 +48,7 @@ function jsonError(error: string, status: number): Response {
 }
 
 function hasPromptMarker(text: string): boolean {
-  return (
-    text.includes('【引用铁律】') ||
-    text.includes('【输出契约】') ||
-    text.includes('[Reference Rules]') ||
-    text.includes('<knowledge_base>')
-  );
+  return hasBaziPromptMarker(text);
 }
 
 function sanitizeReport(raw: unknown): string {
@@ -63,120 +75,104 @@ function sanitizeHistory(raw: unknown): ConversationTurn[] {
   return turns.slice(-MAX_HISTORY_TURNS);
 }
 
-function formatPillarLine(label: string, pillar: PillarData): string {
-  const hidden =
-    pillar.hideGan && pillar.hideGan.length > 0
-      ? pillar.hideGan
-          .map((g, i) => `${g}${pillar.shiShenZhi?.[i] ? `(${pillar.shiShenZhi[i]})` : ''}`)
-          .join(' ')
-      : '';
-  const xk = pillar.xunKong ? `, XunKong: ${pillar.xunKong}` : '';
-  return `- ${label}: ${pillar.gan}${pillar.zhi} | TenGod: ${pillar.shiShen || '-'} | NaYin: ${pillar.naYin}${hidden ? ` | Hidden: ${hidden}` : ''}${xk}`;
+function getCurrentYearCycle(baziData: BaZiCalculationResult): { year: number; liuNian: string; daYun: string } {
+  const nowYear = new Date().getFullYear();
+  const daYunSteps = (baziData.yun?.daYun ?? []).filter((d) => !d.isXiaoYun);
+  for (const dy of daYunSteps) {
+    const ln = dy.liuNian?.find((item) => item.year === nowYear);
+    if (ln) {
+      return { year: nowYear, liuNian: ln.ganZhi, daYun: dy.ganZhi };
+    }
+  }
+  return {
+    year: nowYear,
+    liuNian: baziData.yun?.currentYearGanZhi ?? '',
+    daYun: daYunSteps[0]?.ganZhi ?? '',
+  };
 }
 
-function buildTrustedChartSummary(
-  data: BaZiCalculationResult,
-  birth: BaziBirthInput,
-  isEn: boolean
+function generateLocalBaziFollowUp(
+  baziData: BaZiCalculationResult,
+  bundle: BaziAdjudicationBundle,
+  question: string,
+  isEn: boolean,
+  initialQuestion?: string
 ): string {
-  const past = analyzeBaziPastEvents(data);
-  const daYunSteps = (data.yun?.daYun ?? [])
-    .filter((d) => !d.isXiaoYun)
-    .slice(0, 8)
-    .map((d) => `${d.startYear}-${d.endYear} (${d.startAge}-${d.endAge}): ${d.ganZhi}`)
-    .join('; ');
-
-  const notableEvents =
-    past.keyPastEvents.length > 0
-      ? past.keyPastEvents
-          .map((e) =>
-            isEn
-              ? `- ${e.year} (Age ${e.age}, ${e.liuNianGanZhi} / ${e.daYunGanZhi}, ${e.tenGod}): ${e.triggers.join(', ')}`
-              : `- ${e.year}年（${e.age}岁，${e.liuNianGanZhi}/${e.daYunGanZhi}，${e.tenGod}）：${e.triggers.join('、')}`
-          )
-          .join('\n')
-      : isEn
-        ? '- No severe pillar clashes in past annual cycles.'
-        : '- 过往流年无剧烈冲克节点。';
-
-  const elementsLine = data.fiveElements
-    .map((e) =>
-      isEn
-        ? `${e.element}: ${e.count} (${e.percentage}%, ${e.status})`
-        : `${e.elementZh}: ${e.count} (${e.percentage}%, ${e.statusZh})`
-    )
-    .join(' | ');
+  const { facts, matchedOverrides, matchedRules, matchedCases } = bundle;
+  const cycle = getCurrentYearCycle(baziData);
+  const fav = facts.usefulGods.favorableElements.join(isEn ? ', ' : '、') || (isEn ? 'Balanced' : '中和');
+  const unfav = facts.usefulGods.unfavorableElements.join(isEn ? ', ' : '、') || (isEn ? 'Excess' : '偏枯');
+  const topEvidence = matchedOverrides[0] ?? matchedRules[0] ?? matchedCases[0];
+  const citeTag = topEvidence ? ` [${topEvidence.ref}]` : '';
+  const qLower = question.toLowerCase();
 
   if (isEn) {
-    return `[Trusted Computed BaZi Chart]
-- Gender: ${birth.gender}, ZiHour Sect: ${birth.sect}, Solar: ${data.birthSolar.year}-${data.birthSolar.month}-${data.birthSolar.day} ${String(data.birthSolar.hour).padStart(2, '0')}:${String(data.birthSolar.minute).padStart(2, '0')}, Lunar: ${data.lunarString}
-- Day Master: ${data.dayMaster.nameEn} (${data.dayMaster.archetypeEn})
-- Five Elements: ${elementsLine}
-[Four Pillars & Ten Gods]
-${formatPillarLine('Year', data.pillars.year)}
-${formatPillarLine('Month', data.pillars.month)}
-${formatPillarLine('Day', data.pillars.day)}
-${formatPillarLine('Hour', data.pillars.hour)}
-[Notable Cycles]
-- DaYun Sequence: ${daYunSteps || 'Unavailable'}
-- Current Age (~): ${past.currentAge}
-- Key Annual Triggers:
-${notableEvents}`;
+    const focusLines: string[] = [];
+    if (/love|marriage|spouse|relationship|partner/.test(qLower)) {
+      focusLines.push(
+        `- **Relationship Focus**: Your Spouse Palace (${facts.spousePalace.branch}) holds **${facts.spousePalace.mainTenGod}** (${facts.spousePalace.isFavorable ? 'favorable' : 'challenging'})${facts.spousePalace.interactions.length ? ` with dynamics: ${facts.spousePalace.interactions.join(', ')}` : ''}.${citeTag}`
+      );
+    } else if (/wealth|money|invest|income|finance/.test(qLower)) {
+      focusLines.push(
+        `- **Wealth Focus**: Anchor financial decisions on your favorable elements (**${fav}**); avoid high-leverage moves during **${unfav}**-heavy cycles.${citeTag}`
+      );
+    } else if (/health|body|stress|sleep/.test(qLower)) {
+      focusLines.push(
+        `- **Wellness Focus**: ${facts.tiaoHou.noteEn} Maintain routines aligned with **${fav}**.${citeTag}`
+      );
+    } else {
+      focusLines.push(
+        `- **Career & Direction**: Your **${facts.pattern.mainPatternEn}** (${facts.pattern.status}) performs best when leaning into **${fav}** industries and roles.${citeTag}`
+      );
+    }
+
+    if (topEvidence) {
+      focusLines.push(`- **Key Rule**: ${topEvidence.coreLogic} [${topEvidence.ref}]`);
+    }
+
+    const initialLine = initialQuestion ? `\n- **Initial Question**: "${initialQuestion}"` : '';
+
+    return `Regarding your question **"${question}"**:${initialLine}
+
+- **Anchored Chart Basis**: ${facts.strength.summaryEn} | Favorable: **${fav}** | Unfavorable: **${unfav}**
+- **Current Cycle (${cycle.year})**: Annual Pillar **${cycle.liuNian || 'N/A'}** under DaYun **${cycle.daYun || 'N/A'}**
+${focusLines.join('\n')}
+
+> **Offline Provider Limit**: Generated by the local deterministic v2 engine because the AI model provider is unavailable. It can only surface locked natal chart facts and matched canonical rules, and cannot perform open-ended synthesis or infer unmodeled details.`;
   }
 
-  return `【系统可信排盘事实】
-- 性别：${birth.gender === 'male' ? '男（乾造）' : '女（坤造）'}，子时流派：${birth.sect === 1 ? '1（23点换日柱）' : '2（区分早晚子时）'}，公历：${data.birthSolar.year}-${data.birthSolar.month}-${data.birthSolar.day} ${String(data.birthSolar.hour).padStart(2, '0')}:${String(data.birthSolar.minute).padStart(2, '0')}，农历：${data.lunarString}
-- 日主元神：${data.dayMaster.nameZh}（${data.dayMaster.archetypeZh}）
-- 五行分布：${elementsLine}
-【四柱与十神】
-${formatPillarLine('年柱', data.pillars.year)}
-${formatPillarLine('月柱', data.pillars.month)}
-${formatPillarLine('日柱', data.pillars.day)}
-${formatPillarLine('时柱', data.pillars.hour)}
-【大运与关键流年节点】
-- 大运序列：${daYunSteps || '暂无'}
-- 当前虚岁：约 ${past.currentAge} 岁
-- 关键流年触发：
-${notableEvents}`;
-}
-
-function buildBaziFollowUpSystem(
-  data: BaZiCalculationResult,
-  birth: BaziBirthInput,
-  kbBlock: string,
-  isEn: boolean
-): string {
-  const chartSummary = buildTrustedChartSummary(data, birth, isEn);
-
-  if (isEn) {
-    return `You are a master of classical Zi Ping BaZi metaphysics grounded in canonical texts (Qiong Tong Bao Jian, Zi Ping Zhen Quan, Di Tian Sui, Yuan Hai Zi Ping).
-
-${EAST_REFERENCE_RULES_EN}
-
-[Follow-Up Guidelines]
-1. Answer the user's specific follow-up question directly in English.
-2. Ground your analysis in the actual computed chart facts (Four Pillars, Ten Gods, Five Elements, DaYun/LiuNian cycles) below and ONLY cite reference IDs present in the [Knowledge Base] below.
-3. If the chart or [Knowledge Base] lacks sufficient evidence for a specific detail or exact timing, state that limitation honestly instead of fabricating rules or citations.
-4. Never alter the natal pillars, Ten Gods, or cycles.
-
-${chartSummary}
-
-${kbBlock}`;
+  const focusLines: string[] = [];
+  if (/(感情|婚姻|对象|恋爱|配偶|桃花|结婚|分手)/.test(question)) {
+    focusLines.push(
+      `- **婚恋与夫妻宫**：日支夫妻宫为「${facts.spousePalace.branch}」，主星**${facts.spousePalace.mainTenGod}**（${facts.spousePalace.isFavorable ? '为喜用，伴侣助力较强' : '非喜用，重在边界与沟通'}）${facts.spousePalace.interactions.length ? `，原局互动：${facts.spousePalace.interactions.join('、')}` : ''}。${citeTag}`
+    );
+  } else if (/(财|钱|投资|理财|副业|收入|买房)/.test(question)) {
+    focusLines.push(
+      `- **财富与进财节奏**：结合锁定喜用神「**${fav}**」与忌神「**${unfav}**」，逢喜用生扶之流年宜放大确定性主业与资产配置，逢忌神重压期严控高杠杆与熟人担保。${citeTag}`
+    );
+  } else if (/(健康|身体|睡眠|情绪|压力)/.test(question)) {
+    focusLines.push(
+      `- **健康与调候**：${facts.tiaoHou.noteZh}日常作息与情绪调节宜多向喜用五行「**${fav}**」靠拢。${citeTag}`
+    );
+  } else {
+    focusLines.push(
+      `- **事业与决策方向**：原局定格为**${facts.pattern.mainPatternZh}（${facts.pattern.status}）**，最适配喜用五行「**${fav}**」所对应的赛道与资源整合方式，避开「**${unfav}**」主导的消耗型方向。${citeTag}`
+    );
   }
 
-  return `你是一位精通《穷通宝鉴》《子平真栓》《滴天髓》《渊海子平》的正统子平八字命理宗师（YiTatro 全息推演架构）。
+  if (topEvidence) {
+    focusLines.push(`- **核心理法依据**：${topEvidence.coreLogic}（${topEvidence.modernMapping}）[${topEvidence.ref}]`);
+  }
 
-${EAST_REFERENCE_RULES_ZH}
+  const initialLineZh = initialQuestion ? `\n- **首问初始问题**：${initialQuestion}` : '';
 
-【追问答疑准则】
-1. 使用简体中文直接、聚焦地回答求问者的具体追问。
-2. 紧扣下方【系统可信排盘事实】中的真实四柱干支、十神配置、五行分布与大运流年节点展开推演，且仅可引用下方【知识库】中实际提供的编号（如 [BZ-01]）。
-3. 若现有盘面信息或【知识库】条文不足以支持某项具体细节或精确断期，请如实说明依据不足，严禁编造典籍原文或虚构引用编号。
-4. 严禁篡改原局四柱、十神与岁运干支。
+  return `针对你的追问「**${question}**」，结合已锁定的八字 v2 盘面事实回复如下：${initialLineZh}
 
-${chartSummary}
+- **喜忌与格局锚点**：${facts.strength.summaryZh}｜格局：**${facts.pattern.mainPatternZh}（${facts.pattern.status}）**｜锁定喜用：**${fav}**｜忌神：**${unfav}**
+- **当年岁运（${cycle.year}年）**：流年 **${cycle.liuNian || '—'}** / 当前大运 **${cycle.daYun || '—'}**
+${focusLines.join('\n')}
 
-${kbBlock}`;
+> **离线推演局限提示**：当前大模型通道离线或受限，以上仅基于本地确定性引擎与已匹配的 v2 典籍证据作客观提取，无法进行开放式综合推演或推断盘面模型之外的细节。`;
 }
 
 export async function POST(req: NextRequest) {
@@ -214,9 +210,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const parsedInitialQuestion = parseOptionalBaziQuestion(
+      body.initialQuestion,
+      BAZI_INITIAL_QUESTION_MAX_CHARS,
+      isEn,
+      { zh: '初始问题', en: 'Initial question' }
+    );
+    if (!parsedInitialQuestion.ok) {
+      return jsonError(parsedInitialQuestion.error, 400);
+    }
+    const initialQuestion = sanitizeUntrustedBaziQuestion(parsedInitialQuestion.value);
+
     const birth = parseBaziBirthInput(body.birth, { defaultMissing: false });
     if (!birth) {
       return jsonError(isEn ? 'Invalid birth date or time parameters' : '出生日期时间参数无效', 400);
+    }
+
+    if (isBaziQuestionBlockedBeforeModel(question)) {
+      const scopeMessage = getBaziFollowUpScopeMessage(isEn);
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: scopeMessage })}\n\n`));
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-transform',
+          'Connection': 'keep-alive',
+        },
+      });
     }
 
     const baziData = calculateBaZi(
@@ -225,44 +251,136 @@ export async function POST(req: NextRequest) {
       birth.day,
       birth.hour,
       birth.minute,
-      { gender: birth.gender, sect: birth.sect }
+      {
+        gender: birth.gender,
+        sect: birth.sect,
+        longitude: birth.longitude,
+        timezoneOffset: birth.timezoneOffset,
+        useTrueSolarTime: birth.useTrueSolarTime,
+        birthPlace: birth.birthPlace,
+      }
     );
 
-    const bundle = retrieveBaziKnowledge(baziData, question);
-    const systemInstruction = buildBaziFollowUpSystem(baziData, birth, bundle.block, isEn);
+    const v2Lang = isEn ? 'en' : 'zh';
+    const v2Bundle = analyzeBaziV2(baziData, { lang: v2Lang });
+    const { facts } = v2Bundle;
+
+    const anchor = isEn
+      ? `Day Master Strength: ${facts.strength.summaryEn} | Pattern: ${facts.pattern.mainPatternEn} (${facts.pattern.status}) | Favorable Elements: ${facts.usefulGods.favorableElements.join(', ')} | Unfavorable Elements: ${facts.usefulGods.unfavorableElements.join(', ')}`
+      : `日主旺衰：${facts.strength.summaryZh}｜格局：${facts.pattern.mainPatternZh}（${facts.pattern.status}）｜锁定喜用五行：${facts.usefulGods.favorableElements.join('、')}｜锁定忌神五行：${facts.usefulGods.unfavorableElements.join('、')}`;
+
+    const followUpInstruction = isEn
+      ? `[Follow-Up Guidelines]
+1. Answer the user's specific follow-up question directly and concisely in English.
+2. Stay strictly consistent with the anchored Favorable/Unfavorable elements, pattern, and chart facts above. Cite [BZ-xx] or [BZ-Cxx] tags from the evidence block when applicable.
+3. Never alter natal pillars, Ten Gods, or cycles.`
+      : `【追问答疑准则】
+1. 使用简体中文直接、聚焦地回答求问者的具体追问（无需重复输出完整六段式长文）。
+2. 严禁推翻上方锁定的喜用五行、忌神五行与主格局，并尽量附带证据编号（如 [BZ-01]、[BZ-C01]）。
+3. 若现有盘面与证据不足以支持某项细节，如实说明依据边界，严禁篡改原局四柱与岁运干支。`;
+
+    const anchorBlock = isEn
+      ? `[Initial Useful Gods & Pattern Anchor — Do Not Contradict]\n${anchor}`
+      : `【首解喜忌与格局锚点（追问严禁改口喜用神与主基调）】\n${anchor}`;
+
+    const systemInstruction = [
+      isEn ? BAZI_V2_REFERENCE_RULES_EN : BAZI_V2_REFERENCE_RULES_ZH,
+      v2Bundle.adjudicationPromptBlock,
+      anchorBlock,
+      followUpInstruction,
+      getBaziFollowUpScopePrompt(isEn),
+    ]
+      .filter((block) => block.trim().length > 0)
+      .join('\n\n');
 
     const cappedReport = sanitizeReport(body.report);
     const cleanedHistory = sanitizeHistory(body.history);
-    const effectiveHistory: ConversationTurn[] = cappedReport
+    const baseHistory: ConversationTurn[] = cappedReport
       ? [{ role: 'assistant', content: cappedReport }, ...cleanedHistory]
       : cleanedHistory;
+    const alreadyHasInitial =
+      Boolean(initialQuestion) &&
+      !cappedReport &&
+      baseHistory[0]?.role === 'user' &&
+      baseHistory[0]?.content === initialQuestion;
+    const historyForTrimming: ConversationTurn[] = alreadyHasInitial
+      ? baseHistory.slice(1)
+      : baseHistory;
+    const trimmedBudgetChars = initialQuestion
+      ? Math.max(0, FOLLOW_UP_BUDGET_CHARS - initialQuestion.length)
+      : FOLLOW_UP_BUDGET_CHARS;
 
-    const { messages } = buildFollowUpMessages({
-      history: effectiveHistory,
+    const { messages: trimmedMessages } = buildFollowUpMessages({
+      history: historyForTrimming,
       question,
-      budgetChars: FOLLOW_UP_BUDGET_CHARS,
+      budgetChars: trimmedBudgetChars,
     });
+    const messages = initialQuestion
+      ? [{ role: 'user' as const, content: initialQuestion }, ...trimmedMessages]
+      : trimmedMessages;
 
     const tracker = createReadingUsageTracker(user.id, 'bazi', 'follow_up', req.signal);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          for await (const chunk of tracker.track(
-            streamLLM({
-              systemInstruction,
-              messages,
-              temperature: 0.7,
-              maxContextChars: MAX_CONTEXT_CHARS,
-            })
-          )) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
+          let streamedFromLlm = false;
+          let hasNonEmptyAcceptedText = false;
+          let fallbackUsed = false;
+          try {
+            for await (const chunk of streamBaziScopedAnswer(
+              tracker.track(
+                streamLLM({
+                  systemInstruction,
+                  messages,
+                  temperature: 0.7,
+                  maxContextChars: MAX_CONTEXT_CHARS,
+                })
+              ),
+              { allowedRefs: v2Bundle.allowedRefs }
+            )) {
+              if (!chunk) continue;
+              streamedFromLlm = true;
+              if (chunk.trim().length > 0) {
+                hasNonEmptyAcceptedText = true;
+              }
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
+            }
+          } catch (llmErr) {
+            if (streamedFromLlm) throw llmErr;
+            fallbackUsed = true;
+            console.warn('[bazi-follow-up] streamLLM unavailable, falling back to local v2 engine:', llmErr);
+            const fallbackText = generateLocalBaziFollowUp(
+              baziData,
+              v2Bundle,
+              question,
+              isEn,
+              initialQuestion
+            );
+            const parts = fallbackText.split(/(?<=\n|。|！|？|：|；|\*\*)/);
+            for (const part of parts) {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: part })}\n\n`));
+              await new Promise((r) => setTimeout(r, 15));
+            }
           }
+
+          if (!fallbackUsed && !hasNonEmptyAcceptedText) {
+            const scopeMessage = getBaziFollowUpScopeMessage(isEn);
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ text: scopeMessage })}\n\n`));
+          }
+
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
           controller.close();
-          tracker.complete();
-        } catch {
-          const errMsg = isEn ? 'Follow-up analysis failed. Please try again later.' : '追问推演过程异常，请稍后重试';
+          if (hasNonEmptyAcceptedText) {
+            tracker.complete();
+          }
+        } catch (err) {
+          console.error('[bazi-follow-up-error]', err);
+          const detail =
+            process.env.NODE_ENV !== 'production' && err instanceof Error ? ` (${err.message})` : '';
+          const errMsg = isEn
+            ? `Follow-up analysis failed. Please try again later.${detail}`
+            : `追问推演过程异常，请稍后重试${detail}`;
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: errMsg })}\n\n`));
           controller.close();
         }
@@ -276,7 +394,13 @@ export async function POST(req: NextRequest) {
         'Connection': 'keep-alive',
       },
     });
-  } catch {
-    return jsonError(isEn ? 'Internal server error' : '服务器内部错误，请稍后重试', 500);
+  } catch (err) {
+    console.error('[bazi-follow-up-error]', err);
+    const detail =
+      process.env.NODE_ENV !== 'production' && err instanceof Error ? ` (${err.message})` : '';
+    return jsonError(
+      isEn ? `Internal server error${detail}` : `服务器内部错误，请稍后重试${detail}`,
+      500
+    );
   }
 }
