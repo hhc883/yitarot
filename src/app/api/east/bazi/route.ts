@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { calculateBaZi } from '@/lib/metaphysics/bazi';
 import { parseBaziBirthInput } from '@/lib/metaphysics/bazi-input';
+import { parseOptionalBaziPastExperiences } from '@/lib/metaphysics/bazi-past-experiences';
 import { streamBaziReading, BaziAiRequest } from '@/lib/metaphysics/east-ai';
 import { auditBaziV2Report, type BaziAdjudicationBundle } from '@/lib/kb-v2/bazi';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
@@ -51,6 +52,17 @@ export async function POST(req: NextRequest) {
     );
     if (!parsedQuestion.ok) {
       return new Response(JSON.stringify({ error: parsedQuestion.error }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const parsedPastExperiences = parseOptionalBaziPastExperiences(
+      body.pastExperiences,
+      isEn
+    );
+    if (!parsedPastExperiences.ok) {
+      return new Response(JSON.stringify({ error: parsedPastExperiences.error }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -110,6 +122,7 @@ export async function POST(req: NextRequest) {
       useTrueSolarTime: birth.useTrueSolarTime,
       birthPlace: birth.birthPlace,
       question: scopedQuestion,
+      pastExperiences: parsedPastExperiences.value,
     };
 
     const v2Lang = isEn ? 'en' : 'zh';

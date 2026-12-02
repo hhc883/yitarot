@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createSupabaseServerClient, getSupabaseUser } from '@/lib/supabase/server';
 import { parseBaziBirthInput } from '@/lib/metaphysics/bazi-input';
+import { BAZI_PAST_EXPERIENCES_MAX } from '@/lib/metaphysics/bazi-past-experiences';
 import type { SavedReading } from '@/lib/storage/reading-history';
 
 interface BaziCaseRow {
@@ -11,13 +12,14 @@ interface BaziCaseRow {
   summary: string;
   full_content: string;
   bazi_input: unknown;
+  past_experiences: string | null;
   chat_history: unknown;
   created_at: string;
   updated_at: string;
 }
 
 const SELECT_COLUMNS =
-  'id, user_id, title, question, summary, full_content, bazi_input, chat_history, created_at, updated_at';
+  'id, user_id, title, question, summary, full_content, bazi_input, past_experiences, chat_history, created_at, updated_at';
 
 function sanitizeChatHistory(
   raw: unknown
@@ -45,6 +47,10 @@ function sanitizeChatHistory(
 function mapBaziCaseRow(row: BaziCaseRow): SavedReading {
   const parsedInput = parseBaziBirthInput(row.bazi_input, { defaultMissing: false });
   const chatHistory = sanitizeChatHistory(row.chat_history);
+  const pastExperiences =
+    typeof row.past_experiences === 'string' && row.past_experiences.trim().length > 0
+      ? row.past_experiences.trim()
+      : undefined;
 
   return {
     id: row.id,
@@ -55,6 +61,7 @@ function mapBaziCaseRow(row: BaziCaseRow): SavedReading {
     summary: row.summary || '',
     fullContent: row.full_content,
     ...(parsedInput ? { baziInput: parsedInput } : {}),
+    ...(pastExperiences ? { pastExperiences } : {}),
     ...(chatHistory.length > 0 ? { chatHistory } : {}),
   };
 }
@@ -152,6 +159,18 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  let pastExperiences: string | null = null;
+  if (body.pastExperiences !== undefined && body.pastExperiences !== null) {
+    if (typeof body.pastExperiences !== 'string') {
+      return jsonResponse({ error: 'invalid_past_experiences' }, 400);
+    }
+    const trimmed = body.pastExperiences.trim();
+    if (trimmed.length > BAZI_PAST_EXPERIENCES_MAX) {
+      return jsonResponse({ error: 'invalid_past_experiences' }, 400);
+    }
+    pastExperiences = trimmed.length > 0 ? trimmed : null;
+  }
+
   const question =
     typeof body.question === 'string' && body.question.trim().length > 0
       ? body.question.trim().slice(0, 500)
@@ -173,6 +192,7 @@ export async function POST(req: NextRequest) {
         summary,
         full_content: fullContent,
         bazi_input: baziInput,
+        past_experiences: pastExperiences,
         chat_history: chatHistory,
         updated_at: nowIso,
       },

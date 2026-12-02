@@ -14,6 +14,7 @@ import {
 } from '@/lib/metaphysics/bazi';
 import { parseBaziBirthInput, type BaziBirthInput } from '@/lib/metaphysics/bazi-input';
 import { BAZI_CITY_PRESETS } from '@/lib/metaphysics/bazi-cities';
+import { BAZI_PAST_EXPERIENCES_MAX } from '@/lib/metaphysics/bazi-past-experiences';
 import { Sparkles, Compass, RotateCcw, Trash2, AlertCircle, Clock } from 'lucide-react';
 import { usePointsGate } from '@/components/site/PointsGateProvider';
 import { useUser } from '@/lib/auth/use-user';
@@ -50,6 +51,7 @@ interface SavedBaziSnapshot {
   title: string;
   fullContent: string;
   question: string;
+  pastExperiences?: string;
   chatHistory: BaziFollowUpTurn[];
 }
 
@@ -67,11 +69,16 @@ function loadSavedBaziSnapshot(userId: string | null | undefined): SavedBaziSnap
     if (!parsed || typeof parsed.caseId !== 'string' || typeof parsed.fullContent !== 'string') {
       return null;
     }
+    const pastExperiences =
+      typeof parsed.pastExperiences === 'string'
+        ? parsed.pastExperiences.trim().slice(0, BAZI_PAST_EXPERIENCES_MAX)
+        : '';
     return {
       caseId: parsed.caseId,
       title: typeof parsed.title === 'string' ? parsed.title : '',
       fullContent: parsed.fullContent,
       question: typeof parsed.question === 'string' ? parsed.question : '',
+      ...(pastExperiences ? { pastExperiences } : {}),
       chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory : [],
     };
   } catch {
@@ -270,6 +277,7 @@ function isDraftEffectivelyEmpty(draft: BaziTabDraft): boolean {
     !draft.sourceSessionId &&
     !draft.calculatedBirthInput &&
     !draft.aiReport &&
+    !draft.activeReportPastExperiences &&
     !draft.reportInterrupted &&
     !draft.reportError &&
     !draft.reportDraftBase &&
@@ -280,6 +288,7 @@ function isDraftEffectivelyEmpty(draft: BaziTabDraft): boolean {
     !draft.savedCaseId &&
     !draft.savedCaseTitle &&
     !f.primaryQuestion &&
+    !f.pastExperiences &&
     !f.yearText &&
     !f.monthText &&
     !f.dayText &&
@@ -314,6 +323,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
   // AI 报告与追问状态
   const [aiReport, setAiReport] = useState<string>('');
   const [activeReportQuestion, setActiveReportQuestion] = useState<string>('');
+  const [activeReportPastExperiences, setActiveReportPastExperiences] = useState<string>('');
   const [reportInterrupted, setReportInterrupted] = useState<boolean>(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportDraftBase, setReportDraftBase] = useState<BaziReportDraftSnapshot | null>(null);
@@ -334,6 +344,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
   const primaryQuestionRef = useRef<HTMLTextAreaElement | null>(null);
+  const pastExperiencesRef = useRef<HTMLTextAreaElement | null>(null);
 
   const chartEpochRef = useRef(0);
   const scopeEpochRef = useRef(0);
@@ -432,7 +443,13 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
       birthInput: BaziBirthInput,
       content: string,
       chatHistory: BaziFollowUpTurn[],
-      overrides?: { title?: string; question?: string; userQuestion?: string; summary?: string }
+      overrides?: {
+        title?: string;
+        question?: string;
+        userQuestion?: string;
+        pastExperiences?: string;
+        summary?: string;
+      }
     ): ReadingCaseDraft => {
       const fallbackBirthQuestion = isEn
         ? `Birth: ${birthInput.year}-${birthInput.month}-${birthInput.day} ${String(birthInput.hour).padStart(2, '0')}:${String(birthInput.minute).padStart(2, '0')} (${birthInput.gender}, sect ${birthInput.sect})`
@@ -441,6 +458,9 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
       const resolvedQuestion = overrides?.userQuestion?.trim()
         ? overrides.userQuestion.trim()
         : overrides?.question?.trim() || fallbackBirthQuestion;
+      const resolvedPastExperiences = overrides?.pastExperiences
+        ?.trim()
+        .slice(0, BAZI_PAST_EXPERIENCES_MAX);
 
       const shortQuestion = overrides?.userQuestion?.trim()
         ? truncateQuestionTitle(overrides.userQuestion)
@@ -459,6 +479,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         type: 'bazi',
         title: overrides?.title ?? (shortQuestion || fallbackDateTitle),
         question: resolvedQuestion,
+        ...(resolvedPastExperiences ? { pastExperiences: resolvedPastExperiences } : {}),
         summary: overrides?.summary ?? `${content.slice(0, 140)}...`,
         fullContent: content,
         baziInput: birthInput,
@@ -498,6 +519,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         title: savedCaseTitle ?? reportDraftBase.title,
         question: reportDraftBase.question,
         userQuestion: reportDraftBase.userQuestion,
+        pastExperiences: reportDraftBase.pastExperiences,
         summary: reportDraftBase.summary,
       }
     );
@@ -527,6 +549,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         selectedDaYunIdx,
         selectedLiuNianIdx,
         aiReport,
+        ...(activeReportPastExperiences ? { activeReportPastExperiences } : {}),
         reportInterrupted: reportInterrupted || reportStillStreaming,
         reportError: reportStillStreaming
           ? isEn
@@ -556,6 +579,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
       selectedDaYunIdx,
       selectedLiuNianIdx,
       aiReport,
+      activeReportPastExperiences,
       reportInterrupted,
       reportError,
       reportDraftBase,
@@ -624,6 +648,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     selectedDaYunIdx,
     selectedLiuNianIdx,
     aiReport,
+    activeReportPastExperiences,
     reportInterrupted,
     reportError,
     reportDraftBase,
@@ -677,12 +702,17 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         saved.question && !isBirthSummaryQuestion(saved.question)
           ? saved.question.slice(0, BAZI_PRIMARY_QUESTION_MAX)
           : '';
+      const savedPastExperiences =
+        typeof saved.pastExperiences === 'string'
+          ? saved.pastExperiences.trim().slice(0, BAZI_PAST_EXPERIENCES_MAX)
+          : '';
       const cityId = resolveCityIdFromBirthInput(parsedInput);
 
       chartEpochRef.current += 1;
       isChartDirtyRef.current = false;
       setForm({
         primaryQuestion: userQuestion,
+        pastExperiences: savedPastExperiences,
         yearText: String(parsedInput.year),
         monthText: String(parsedInput.month),
         dayText: String(parsedInput.day),
@@ -699,6 +729,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
       setSelectedLiuNianIdx(0);
       setAiReport(saved.fullContent);
       setActiveReportQuestion(userQuestion);
+      setActiveReportPastExperiences(savedPastExperiences);
       setReportInterrupted(false);
       setReportError(null);
       setFollowUpTurns(restoredTurns);
@@ -709,6 +740,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         title: saved.title,
         fullContent: saved.fullContent,
         question: saved.question ?? '',
+        ...(savedPastExperiences ? { pastExperiences: savedPastExperiences } : {}),
         chatHistory: restoredTurns,
       };
       setSavedSnapshot(snap);
@@ -727,6 +759,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         title: saved.title,
         question: saved.question,
         ...(userQuestion ? { userQuestion } : {}),
+        ...(savedPastExperiences ? { pastExperiences: savedPastExperiences } : {}),
         summary: saved.summary,
       });
       setPendingQuestion(null);
@@ -756,6 +789,11 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
           (draft.aiReport || draft.reportInterrupted || draft.reportError
             ? draft.form.primaryQuestion.trim()
             : '')
+      );
+      setActiveReportPastExperiences(
+        draft.reportDraftBase
+          ? (draft.reportDraftBase.pastExperiences ?? '')
+          : (draft.activeReportPastExperiences ?? '')
       );
       setReportInterrupted(draft.reportInterrupted);
       setReportError(
@@ -798,11 +836,16 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
             (r) => r.id === draft.savedCaseId && r.type === 'bazi'
           );
           if (localMatch && localMatch.fullContent) {
+            const localPastExperiences =
+              typeof localMatch.pastExperiences === 'string'
+                ? localMatch.pastExperiences.trim().slice(0, BAZI_PAST_EXPERIENCES_MAX)
+                : '';
             resolvedSnap = {
               caseId: localMatch.id,
               title: localMatch.title,
               fullContent: localMatch.fullContent,
               question: localMatch.question ?? '',
+              ...(localPastExperiences ? { pastExperiences: localPastExperiences } : {}),
               chatHistory: Array.isArray(localMatch.chatHistory) ? localMatch.chatHistory : [],
             };
           } else if (draft.followUpTurns.length > 0) {
@@ -811,6 +854,9 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
               title: draft.savedCaseTitle ?? draft.reportDraftBase.title ?? '',
               fullContent: draft.reportDraftBase.report,
               question: draft.reportDraftBase.question ?? '',
+              ...(draft.reportDraftBase.pastExperiences
+                ? { pastExperiences: draft.reportDraftBase.pastExperiences }
+                : {}),
               chatHistory: [],
             };
           }
@@ -844,6 +890,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     setSelectedLiuNianIdx(0);
     setAiReport('');
     setActiveReportQuestion('');
+    setActiveReportPastExperiences('');
     setReportInterrupted(false);
     setReportError(null);
     setReportDraftBase(null);
@@ -998,6 +1045,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     abortActiveStreams();
     setAiReport('');
     setActiveReportQuestion('');
+    setActiveReportPastExperiences('');
     setReportInterrupted(false);
     setReportError(null);
     setReportDraftBase(null);
@@ -1172,6 +1220,9 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
     const startEpoch = chartEpochRef.current;
     const birthSnapshot = calculatedBirthInput;
     const trimmedQuestion = form.primaryQuestion.trim().slice(0, BAZI_PRIMARY_QUESTION_MAX);
+    const trimmedPastExperiences = form.pastExperiences
+      .trim()
+      .slice(0, BAZI_PAST_EXPERIENCES_MAX);
 
     let controller: AbortController | null = null;
     try {
@@ -1187,6 +1238,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
 
       setAiReport('');
       setActiveReportQuestion(trimmedQuestion);
+      setActiveReportPastExperiences(trimmedPastExperiences);
       setReportInterrupted(false);
       setReportError(null);
       setReportDraftBase(null);
@@ -1223,6 +1275,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
               }
             : {}),
           ...(trimmedQuestion ? { question: trimmedQuestion } : {}),
+          ...(trimmedPastExperiences ? { pastExperiences: trimmedPastExperiences } : {}),
           lang,
           points_ref: consumed.ref_id,
         }),
@@ -1304,6 +1357,7 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
         birthInput: birthSnapshot,
         report: fullText,
         ...(trimmedQuestion ? { userQuestion: trimmedQuestion, question: trimmedQuestion } : {}),
+        ...(trimmedPastExperiences ? { pastExperiences: trimmedPastExperiences } : {}),
       });
       setReportKey((k) => k + 1);
     } catch (err: unknown) {
@@ -1372,6 +1426,9 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
           birth: reportDraftBase.birthInput,
           question: trimmed,
           ...(reportDraftBase.userQuestion ? { initialQuestion: reportDraftBase.userQuestion } : {}),
+          ...(reportDraftBase.pastExperiences
+            ? { pastExperiences: reportDraftBase.pastExperiences }
+            : {}),
           report: reportDraftBase.report,
           history: followUpTurns.slice(-12).map((turn) => ({
             role: turn.role,
@@ -1498,8 +1555,16 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
 
   const draftQuestion = form.primaryQuestion.trim();
   const reportQuestion = (activeReportQuestion || reportDraftBase?.userQuestion || '').trim();
+  const draftPastExperiences = form.pastExperiences.trim();
+  const reportPastExperiences = (
+    activeReportPastExperiences ||
+    reportDraftBase?.pastExperiences ||
+    ''
+  ).trim();
   const hasReportContext = Boolean(aiReport || isGeneratingAi || reportError || reportDraftBase);
   const isQuestionEditedSinceReport = hasReportContext && draftQuestion !== reportQuestion;
+  const isPastExperiencesEditedSinceReport =
+    hasReportContext && draftPastExperiences !== reportPastExperiences;
   const resolvedBirthPlace = useMemo(() => {
     if (!calculatedBirthInput) return '';
     const matchedCityId = resolveCityIdFromBirthInput(calculatedBirthInput);
@@ -1575,6 +1640,47 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
               }
               className="w-full min-h-[44px] px-3 py-2 rounded-sm bg-[#F5F5F6] border border-[#E4E4E7] text-[13px] text-[#171717] placeholder:text-[#71717A] transition-colors focus:bg-white focus:border-[#171717] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717] resize-y"
             />
+          </div>
+
+          {/* 第二字段：自述过往经历（选填，最多 1000 UTF-16 字符，修改可复用当前排盘） */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label htmlFor="bazi-past-experiences" className="block text-[11px] font-medium text-[#52525B]">
+                {isEn ? 'Past Experiences (Optional)' : '过往经历参考（选填）'}
+              </label>
+              <span className="text-[11px] font-mono tabular-nums text-[#71717A]">
+                {form.pastExperiences.length}/{BAZI_PAST_EXPERIENCES_MAX}
+              </span>
+            </div>
+            <textarea
+              ref={pastExperiencesRef}
+              id="bazi-past-experiences"
+              rows={2}
+              maxLength={BAZI_PAST_EXPERIENCES_MAX}
+              value={form.pastExperiences}
+              onChange={(e) => {
+                const nextVal = e.target.value.slice(0, BAZI_PAST_EXPERIENCES_MAX);
+                setForm((prev) => ({ ...prev, pastExperiences: nextVal }));
+              }}
+              placeholder={
+                isEn
+                  ? 'Optional: e.g. changed jobs in 2021, relocated in 2023 (years optional; edits reuse the current chart).'
+                  : '选填：如 2021年换了工作、2023年换城市发展（年份可选；修改可复用当前命盘）。'
+              }
+              className="w-full min-h-[44px] px-3 py-2 rounded-sm bg-[#F5F5F6] border border-[#E4E4E7] text-[13px] text-[#171717] placeholder:text-[#71717A] transition-colors focus:bg-white focus:border-[#171717] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717] resize-y"
+            />
+            <p className="mt-1 text-[11px] text-[#71717A]">
+              {isEn
+                ? 'Used for this reading only unless manually saved as a case. Self-reported context for reference; no guaranteed accuracy.'
+                : '仅用于本次推演参考，除非手动保存为案例，否则不会留存；自述经历仅供辅助参考，不保证准确度。'}
+            </p>
+            {isPastExperiencesEditedSinceReport && (
+              <p className="mt-1 text-[11px] text-[#52525B]">
+                {isEn
+                  ? 'Edited since the current report: your chart is reused, while existing results, saved cases, and follow-ups remain tied to the original reported experiences until you generate a new reading.'
+                  : '已于当前报告后修改：当前命盘可直接复用，但已有报告、保存案例与追问仍绑定原报告提交的过往经历，重新生成解读后生效。'}
+              </p>
+            )}
           </div>
 
           {/* 日历选择器（唯一日期时间输入）+ 一键当前时间 */}
@@ -2249,6 +2355,9 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
                         title,
                         fullContent: completedCase.fullContent,
                         question: completedCase.question ?? '',
+                        ...(completedCase.pastExperiences
+                          ? { pastExperiences: completedCase.pastExperiences }
+                          : {}),
                         chatHistory: followUpTurns,
                       };
                       setSavedSnapshot(snap);
@@ -2339,6 +2448,82 @@ export function BaziChartGsap({ lang = 'zh' }: { lang?: string }) {
                     </div>
                     <p className="text-[13px] text-[#171717] whitespace-pre-wrap">
                       {draftQuestion || reportQuestion}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 过往经历参考展示（若在旧报告后修改过经历，清晰区分待生成与原报告绑定经历） */}
+            {(isPastExperiencesEditedSinceReport ||
+              draftPastExperiences ||
+              (hasReportContext && reportPastExperiences)) && (
+              <div className="mb-4 rounded-sm bg-[#F5F5F6] border border-[#E4E4E7] px-3.5 py-2.5 space-y-2">
+                {isPastExperiencesEditedSinceReport ? (
+                  <>
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-0.5">
+                        <span className="text-[11px] font-medium text-[#171717]">
+                          {isEn
+                            ? 'Next Reading Past Experiences (Pending New Reading)'
+                            : '当前填写的过往经历（待生成新解读）'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            pastExperiencesRef.current?.focus();
+                            pastExperiencesRef.current?.scrollIntoView({
+                              behavior: 'smooth',
+                              block: 'center',
+                            });
+                          }}
+                          className="text-[11px] text-[#52525B] hover:text-[#171717] underline underline-offset-2 cursor-pointer"
+                        >
+                          {isEn ? 'Edit experiences' : '修改经历'}
+                        </button>
+                      </div>
+                      <p className="text-[13px] text-[#171717] whitespace-pre-wrap">
+                        {draftPastExperiences ||
+                          (isEn ? 'None (cleared for next reading)' : '未填写（下次解读将不附带过往经历）')}
+                      </p>
+                      <p className="mt-1 text-[11px] text-[#71717A]">
+                        {isEn
+                          ? 'Existing results, saved cases, and follow-ups remain tied to the original reported experiences below.'
+                          : '已有报告、手动保存的案例与追问仍绑定下方原报告提交的过往经历。'}
+                      </p>
+                    </div>
+                    <div className="pt-2 border-t border-[#E4E4E7]">
+                      <div className="text-[11px] font-medium text-[#52525B] mb-0.5">
+                        {isEn ? 'Original Reported Experiences (Bound to Report)' : '当前报告对应过往经历'}
+                      </div>
+                      <p className="text-[12px] text-[#52525B] whitespace-pre-wrap">
+                        {reportPastExperiences ||
+                          (isEn ? 'None provided for this report' : '本次报告未附带过往经历')}
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <span className="text-[11px] font-medium text-[#52525B]">
+                        {isEn ? 'Self-Reported Past Experiences' : '过往经历参考'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          pastExperiencesRef.current?.focus();
+                          pastExperiencesRef.current?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'center',
+                          });
+                        }}
+                        className="text-[11px] text-[#52525B] hover:text-[#171717] underline underline-offset-2 cursor-pointer"
+                      >
+                        {isEn ? 'Edit experiences' : '修改经历'}
+                      </button>
+                    </div>
+                    <p className="text-[13px] text-[#171717] whitespace-pre-wrap">
+                      {draftPastExperiences || reportPastExperiences}
                     </p>
                   </div>
                 )}

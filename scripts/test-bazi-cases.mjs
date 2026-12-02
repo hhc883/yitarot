@@ -84,8 +84,10 @@ async function run() {
     summary: 'BaZi summary v2',
     fullContent: 'BaZi full content v2',
     baziInput: localBazi.baziInput,
+    pastExperiences: '2020年转行进入科技行业',
   });
   assert.equal(updatedLocalBazi.id, 'bazi-case-1');
+  assert.equal(updatedLocalBazi.pastExperiences, '2020年转行进入科技行业');
   assert.equal(historyMod.getSavedReadings().length, 2);
 
   // 2. Duplicate case names are allowed; deduplication is by id only
@@ -161,9 +163,12 @@ async function run() {
       title: 'Alice Retry',
       summary: 's',
       fullContent: 'content',
+      pastExperiences: '2020年转行进入科技行业',
     });
     assert.equal(saved.id, 'bazi-case-1');
+    assert.equal(saved.pastExperiences, '2020年转行进入科技行业');
     assert.equal(postedBodies[0].id, 'bazi-case-1');
+    assert.equal(postedBodies[0].pastExperiences, '2020年转行进入科技行业');
 
     const listed = await cloudMod.listAccountBaziCases();
     assert.equal(listed.length, 1);
@@ -181,6 +186,9 @@ async function run() {
   assert.ok(routeSrc.includes("onConflict: 'user_id,id'"));
   assert.ok(routeSrc.includes('private, no-store'));
   assert.ok(!routeSrc.includes('error.message'));
+  assert.ok(routeSrc.includes('BAZI_PAST_EXPERIENCES_MAX'));
+  assert.ok(routeSrc.includes('past_experiences'));
+  assert.ok(routeSrc.includes('invalid_past_experiences'));
 
   const migrationSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'supabase/migrations/20261201000002_bazi_cases_compound_pk.sql'),
@@ -189,6 +197,12 @@ async function run() {
   assert.ok(migrationSrc.includes('primary key (user_id, id)'));
   assert.ok(migrationSrc.includes('revoke all on table public.bazi_cases'));
   assert.ok(migrationSrc.includes('grant select, insert, update, delete on table public.bazi_cases'));
+
+  const pastExperiencesMigrationSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261202000001_bazi_case_past_experiences.sql'),
+    'utf8'
+  );
+  assert.ok(pastExperiencesMigrationSrc.includes('add column if not exists past_experiences text'));
 
   console.log('All BaZi case storage tests passed.');
 }

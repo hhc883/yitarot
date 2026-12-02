@@ -1,4 +1,10 @@
 import { BaZiCalculationResult } from './bazi';
+import {
+  formatBaziPastExperiencesUserContext,
+  getBaziPastExperiencesGuidance,
+  getBaziPastExperiencesOfflineLimitNote,
+  parseOptionalBaziPastExperiences,
+} from './bazi-past-experiences';
 import { IChingReading } from './iching';
 import { getActiveLiuYaoSkill } from './skills/registry';
 import { streamLLM } from '@/lib/llm/adapter';
@@ -66,6 +72,7 @@ export interface BaziAiRequest {
   name?: string;
   focusArea?: 'career' | 'wealth' | 'love' | 'health' | 'general';
   question?: string;
+  pastExperiences?: string;
   lang?: string;
   /** 积分扣分幂等键（/api/readings/consume 返回） */
   points_ref?: string;
@@ -105,6 +112,10 @@ export function buildBaziPrompt(data: BaZiCalculationResult, req: BaziAiRequest)
   const focus = req.focusArea ?? 'general';
   const nearYears = getNearThreeYearsSummary(data, req.lang === 'en');
   const scopedQuestion = typeof req.question === 'string' ? req.question.trim() : '';
+  const pastExperiences = typeof req.pastExperiences === 'string' ? req.pastExperiences.trim() : '';
+  const pastExperiencesBlock = pastExperiences
+    ? `\n\n${formatBaziPastExperiencesUserContext(pastExperiences, req.lang === 'en')}`
+    : '';
 
   const tstInfoZh = data.trueSolarTime
     ? `真太阳时已校准：${data.trueSolarTime.formattedTrueSolar}${req.birthPlace ? `（出生地：${req.birthPlace}）` : ''}`
@@ -122,7 +133,7 @@ Next 3 Years:
 ${nearYears}`;
 
     if (scopedQuestion) {
-      return `${header}
+      return `${header}${pastExperiencesBlock}
 
 <user_question>
 ${scopedQuestion}
@@ -131,7 +142,7 @@ ${scopedQuestion}
 Answer <user_question> directly and concisely by strictly following the [BaZi V2 Focused Question Contract] and [BaZi V2 Reference & Anti-Hallucination Rules] in the system instruction. Do NOT output the 6 generic full-report headings.`;
     }
 
-    return `${header}
+    return `${header}${pastExperiencesBlock}
 
 Strictly follow the 6-section [BaZi V2 Output Contract] and [BaZi V2 Reference & Anti-Hallucination Rules] in the system instruction.`;
   }
@@ -143,7 +154,7 @@ ${tstInfoZh}｜农历：${data.lunarString}
 ${nearYears}`;
 
   if (scopedQuestion) {
-    return `${headerZh}
+    return `${headerZh}${pastExperiencesBlock}
 
 <user_question>
 ${scopedQuestion}
@@ -152,7 +163,7 @@ ${scopedQuestion}
 请严格按照 System 中【八字 v2 聚焦提问输出契约】【选题范围与首行门控契约】与【引用与反幻觉铁律】，直接针对 <user_question> 作答，不要套用六段式通用报告标题。`;
   }
 
-  return `${headerZh}
+  return `${headerZh}${pastExperiencesBlock}
 
 请严格按照 System 中【八字 v2 标准六段式输出契约】与【引用与反幻觉铁律】输出完整报告。`;
 }
@@ -192,9 +203,14 @@ export function buildLiuYaoPrompt(req: LiuYaoAiRequest): string {
 export function generateLocalBaziReport(
   data: BaZiCalculationResult,
   lang: string = 'zh',
-  customBundle?: BaziAdjudicationBundle
+  customBundle?: BaziAdjudicationBundle,
+  pastExperiences?: string
 ): string {
   const isEn = lang === 'en';
+  const hasPastExperiences = typeof pastExperiences === 'string' && pastExperiences.trim().length > 0;
+  const offlinePastNote = hasPastExperiences
+    ? `\n\n> **${isEn ? 'Offline Limit' : '离线推演局限提示'}**：${getBaziPastExperiencesOfflineLimitNote(isEn)}`
+    : '';
   const bundle = customBundle ?? analyzeBaziV2(data, { lang: isEn ? 'en' : 'zh' });
   const { facts, pastEvents, matchedOverrides, matchedRules, matchedCases, ontologySlice } = bundle;
   const favText = facts.usefulGods.favorableElements.join('、') || '水';
@@ -248,7 +264,7 @@ ${nearYears}
 ## 6. Actionable Strategy (If… then…)
 - If facing major career or financial decisions, then prioritize ${facts.usefulGods.favorableElements[0] ?? 'balanced'} domains and structured execution ${caseCite}.
 - If encountering high-pressure cycles in ${facts.usefulGods.unfavorableElements[0] ?? 'unfavorable'} years, then strengthen boundaries and avoid over-leveraging.
-- If navigating relationship friction, then rely on clear, scheduled communication rather than impulsive reactions.`;
+- If navigating relationship friction, then rely on clear, scheduled communication rather than impulsive reactions.${offlinePastNote}`;
   }
 
   const pastZh =
@@ -294,7 +310,7 @@ ${nearYears}
 ## 六、趋吉避凶与落地建议（若…则…）
 - 若面临行业赛道或工作平台抉择，则优先向喜用五行「${favText}」对应的领域与岗位靠拢 ${primaryCite}。
 - 若流年进入忌神「${unfavText}」主导的高压期，则严控高杠杆投机与盲目担保，把精力聚焦在确定性主业与健康作息上。
-- 若亲密关系或合作中出现沟通摩擦，则用明确边界与书面契约取代情绪化内耗。`;
+- 若亲密关系或合作中出现沟通摩擦，则用明确边界与书面契约取代情绪化内耗。${offlinePastNote}`;
 }
 
 /**
@@ -307,9 +323,11 @@ export function generateLocalBaziScopedReport(
 ): string {
   const isEn = req.lang === 'en';
   const question = typeof req.question === 'string' ? req.question.trim() : '';
+  const hasPastExperiences = typeof req.pastExperiences === 'string' && req.pastExperiences.trim().length > 0;
   if (!question) {
-    return generateLocalBaziReport(data, isEn ? 'en' : 'zh', customBundle);
+    return generateLocalBaziReport(data, isEn ? 'en' : 'zh', customBundle, req.pastExperiences);
   }
+  const pastLimitSuffix = hasPastExperiences ? ` ${getBaziPastExperiencesOfflineLimitNote(isEn)}` : '';
 
   const bundle = customBundle ?? analyzeBaziV2(data, { focusArea: req.focusArea, lang: isEn ? 'en' : 'zh' });
   const { facts, matchedOverrides, matchedRules, matchedCases } = bundle;
@@ -355,7 +373,7 @@ export function generateLocalBaziScopedReport(
 - **Locked Chart Basis**: ${facts.fourPillarsText} | ${facts.strength.summaryEn} | Favorable: **${fav}** | Unfavorable: **${unfav}**
 ${focusedPoints.join('\n')}
 
-> **Offline Provider Limit**: The AI model provider is currently offline or unavailable. This response only surfaces deterministic natal chart facts and matched V2 canonical evidence—it cannot perform open-ended synthesis, infer unmodeled external details, or replace a live model reading for nuanced sub-questions.`;
+> **Offline Provider Limit**: The AI model provider is currently offline or unavailable. This response only surfaces deterministic natal chart facts and matched V2 canonical evidence—it cannot perform open-ended synthesis, infer unmodeled external details, or replace a live model reading for nuanced sub-questions.${pastLimitSuffix}`;
   }
 
   const fav = facts.usefulGods.favorableElements.join('、') || '中和';
@@ -394,7 +412,7 @@ ${focusedPoints.join('\n')}
 - **锁定盘面锚点**：${facts.fourPillarsText}｜${facts.strength.summaryZh}｜喜用：**${fav}**｜忌神：**${unfav}**
 ${focusedPoints.join('\n')}
 
-> **离线推演局限提示**：当前大模型通道离线或受限，以上仅基于本地确定性排盘事实与已匹配的 v2 典籍证据作客观提取，无法进行开放式综合推演，也无法推断盘面模型之外的现实细节。`;
+> **离线推演局限提示**：当前大模型通道离线或受限，以上仅基于本地确定性排盘事实与已匹配的 v2 典籍证据作客观提取，无法进行开放式综合推演，也无法推断盘面模型之外的现实细节。${pastLimitSuffix}`;
 }
 
 /**
@@ -576,6 +594,11 @@ export async function* streamBaziReading(
   const v2Lang = req.lang === 'en' ? 'en' : 'zh';
   const isEn = v2Lang === 'en';
   const scopedQuestion = typeof req.question === 'string' ? req.question.trim() : '';
+  const parsedPast = parseOptionalBaziPastExperiences(req.pastExperiences, isEn);
+  if (!parsedPast.ok) {
+    throw new Error(parsedPast.error);
+  }
+  const pastExperiences = parsedPast.value;
 
   if (scopedQuestion && isBaziQuestionBlockedBeforeModel(scopedQuestion)) {
     options?.onScopeBlocked?.();
@@ -586,15 +609,18 @@ export async function* streamBaziReading(
   const bundle = analyzeBaziV2(data, { focusArea: req.focusArea, lang: v2Lang });
   options?.onV2Bundle?.(bundle);
 
-  const normalizedReq: BaziAiRequest = scopedQuestion
-    ? { ...req, question: scopedQuestion }
-    : { ...req, question: undefined };
+  const normalizedReq: BaziAiRequest = {
+    ...req,
+    question: scopedQuestion || undefined,
+    pastExperiences,
+  };
   const userPrompt = buildBaziPrompt(data, normalizedReq);
 
   if (scopedQuestion) {
     const systemInstruction = [
       isEn ? BAZI_V2_REFERENCE_RULES_EN : BAZI_V2_REFERENCE_RULES_ZH,
       getBaziPrimaryScopedContract(isEn),
+      ...(pastExperiences ? [getBaziPastExperiencesGuidance(isEn)] : []),
       bundle.adjudicationPromptBlock,
     ].join('\n\n');
 
@@ -634,7 +660,11 @@ export async function* streamBaziReading(
     return;
   }
 
-  const systemInstruction = buildBaziV2System({ lang: v2Lang, bundle });
+  const systemInstruction = buildBaziV2System({
+    lang: v2Lang,
+    bundle,
+    extraBlocks: pastExperiences ? [getBaziPastExperiencesGuidance(isEn)] : undefined,
+  });
 
   try {
     yield* streamLLM({
@@ -648,7 +678,7 @@ export async function* streamBaziReading(
   }
 
   // 本地专家引擎流式输出
-  const fullText = generateLocalBaziReport(data, v2Lang, bundle);
+  const fullText = generateLocalBaziReport(data, v2Lang, bundle, pastExperiences);
   const parts = fullText.split(/(?<=\n|。|！|？|：|；|\*\*)/);
   for (const p of parts) {
     yield p;

@@ -15,6 +15,13 @@ import {
   generateLocalBaziReport,
   generateLocalBaziScopedReport,
 } from '../src/lib/metaphysics/east-ai';
+import {
+  BAZI_PAST_EXPERIENCES_MAX,
+  formatBaziPastExperiencesUserContext,
+  getBaziPastExperiencesGuidance,
+  getBaziPastExperiencesOfflineLimitNote,
+  parseOptionalBaziPastExperiences,
+} from '../src/lib/metaphysics/bazi-past-experiences';
 
 async function collect(gen: AsyncIterable<string>): Promise<string> {
   let out = '';
@@ -143,4 +150,110 @@ test('buildBaziPrompt and local fallback preserve general report when omitted an
   assert.ok(scopedLocal.includes('离线推演局限提示'));
   assert.ok(scopedLocal.includes('真太阳时校准'));
   assert.equal(scopedLocal.includes('## 一、命局定性与核心格局'), false);
+});
+
+test('parseOptionalBaziPastExperiences trims, ignores empty/omitted, and rejects invalid types or >1000 chars', () => {
+  assert.equal(BAZI_PAST_EXPERIENCES_MAX, 1000);
+  assert.deepEqual(parseOptionalBaziPastExperiences(undefined, false), { ok: true, value: undefined });
+  assert.deepEqual(parseOptionalBaziPastExperiences(null, true), { ok: true, value: undefined });
+  assert.deepEqual(parseOptionalBaziPastExperiences('   \n\t  ', false), { ok: true, value: undefined });
+
+  assert.equal(parseOptionalBaziPastExperiences(123, false).ok, false);
+  assert.equal(parseOptionalBaziPastExperiences({ year: 2020 }, true).ok, false);
+  assert.equal(parseOptionalBaziPastExperiences('a'.repeat(1001), true).ok, false);
+
+  const exact = parseOptionalBaziPastExperiences(`  ${'x'.repeat(1000)}  `, false);
+  assert.deepEqual(exact, { ok: true, value: 'x'.repeat(1000) });
+});
+
+test('buildBaziPrompt, static guidance, and offline fallbacks handle pastExperiences conditionally', () => {
+  const data = calculateBaZi(1992, 8, 15, 10, 30, {
+    gender: 'male',
+    sect: 2,
+    longitude: 116.4,
+    timezoneOffset: 8,
+    useTrueSolarTime: true,
+    birthPlace: 'Beijing',
+  });
+  const bundle = analyzeBaziV2(data, { focusArea: 'career', lang: 'zh' });
+  const sampleHistory = '2021年换工作并搬到上海';
+
+  const baseGeneralPrompt = buildBaziPrompt(data, {
+    year: 1992,
+    month: 8,
+    day: 15,
+    hour: 10,
+    minute: 30,
+    gender: 'male',
+    focusArea: 'career',
+  });
+  const blankGeneralPrompt = buildBaziPrompt(data, {
+    year: 1992,
+    month: 8,
+    day: 15,
+    hour: 10,
+    minute: 30,
+    gender: 'male',
+    focusArea: 'career',
+    pastExperiences: '   \n ',
+  });
+  assert.equal(blankGeneralPrompt, baseGeneralPrompt);
+
+  const generalWithHistory = buildBaziPrompt(data, {
+    year: 1992,
+    month: 8,
+    day: 15,
+    hour: 10,
+    minute: 30,
+    gender: 'male',
+    focusArea: 'career',
+    pastExperiences: `  ${sampleHistory}  `,
+  });
+  assert.ok(generalWithHistory.includes(formatBaziPastExperiencesUserContext(sampleHistory, false)));
+
+  const scopedWithHistory = buildBaziPrompt(data, {
+    year: 1992,
+    month: 8,
+    day: 15,
+    hour: 10,
+    minute: 30,
+    gender: 'male',
+    focusArea: 'career',
+    question: '我明年适合换城市吗？',
+    pastExperiences: sampleHistory,
+    lang: 'en',
+  });
+  assert.ok(scopedWithHistory.includes(formatBaziPastExperiencesUserContext(sampleHistory, true)));
+
+  const guidanceZh = getBaziPastExperiencesGuidance(false);
+  const guidanceEn = getBaziPastExperiencesGuidance(true);
+  assert.equal(guidanceZh.includes(sampleHistory), false);
+  assert.equal(guidanceEn.includes(sampleHistory), false);
+  assert.ok(guidanceZh.includes('自述事实'));
+  assert.ok(guidanceEn.includes('self-reported facts'));
+
+  const baseLocalGeneral = generateLocalBaziReport(data, 'zh', bundle);
+  const blankLocalGeneral = generateLocalBaziReport(data, 'zh', bundle, '   ');
+  assert.equal(blankLocalGeneral, baseLocalGeneral);
+
+  const localGeneralWithHistory = generateLocalBaziReport(data, 'zh', bundle, sampleHistory);
+  assert.ok(localGeneralWithHistory.includes(getBaziPastExperiencesOfflineLimitNote(false)));
+
+  const localScopedWithHistory = generateLocalBaziScopedReport(
+    data,
+    {
+      year: 1992,
+      month: 8,
+      day: 15,
+      hour: 10,
+      minute: 30,
+      gender: 'male',
+      focusArea: 'career',
+      question: '明年事业走势如何？',
+      pastExperiences: sampleHistory,
+      lang: 'en',
+    },
+    bundle
+  );
+  assert.ok(localScopedWithHistory.includes(getBaziPastExperiencesOfflineLimitNote(true)));
 });

@@ -2,6 +2,7 @@
 
 import { BAZI_CITY_PRESETS } from '@/lib/metaphysics/bazi-cities';
 import { parseBaziBirthInput, type BaziBirthInput } from '@/lib/metaphysics/bazi-input';
+import { BAZI_PAST_EXPERIENCES_MAX } from '@/lib/metaphysics/bazi-past-experiences';
 import type { BaziFollowUpTurn } from './BaziFollowUp';
 
 export const BAZI_PRIMARY_QUESTION_MAX = 500;
@@ -9,6 +10,7 @@ const DRAFT_KEY_PREFIX = 'yitarot:bazi:tab_draft:v2';
 
 export interface BaziBirthFormState {
   primaryQuestion: string;
+  pastExperiences: string;
   yearText: string;
   monthText: string;
   dayText: string;
@@ -25,6 +27,7 @@ export interface BaziReportDraftSnapshot {
   title?: string;
   question?: string;
   userQuestion?: string;
+  pastExperiences?: string;
   summary?: string;
 }
 
@@ -36,6 +39,7 @@ export interface BaziTabDraft {
   selectedDaYunIdx: number;
   selectedLiuNianIdx: number;
   aiReport: string;
+  activeReportPastExperiences?: string;
   reportInterrupted: boolean;
   reportError: string | null;
   reportDraftBase: BaziReportDraftSnapshot | null;
@@ -150,6 +154,7 @@ export function areBirthInputsEqual(a: BaziBirthInput | null, b: BaziBirthInput 
 export function createEmptyFormState(): BaziBirthFormState {
   return {
     primaryQuestion: '',
+    pastExperiences: '',
     yearText: '',
     monthText: '',
     dayText: '',
@@ -189,6 +194,10 @@ export function loadBaziTabDraft(userId: string | null | undefined): BaziTabDraf
         typeof f.primaryQuestion === 'string'
           ? f.primaryQuestion.slice(0, BAZI_PRIMARY_QUESTION_MAX)
           : '',
+      pastExperiences:
+        typeof f.pastExperiences === 'string'
+          ? f.pastExperiences.slice(0, BAZI_PAST_EXPERIENCES_MAX)
+          : '',
       yearText: typeof f.yearText === 'string' ? f.yearText : '',
       monthText: typeof f.monthText === 'string' ? f.monthText : '',
       dayText: typeof f.dayText === 'string' ? f.dayText : '',
@@ -208,16 +217,26 @@ export function loadBaziTabDraft(userId: string | null | undefined): BaziTabDraf
       const base = parsed.reportDraftBase as Partial<BaziReportDraftSnapshot>;
       const baseBirth = parseBaziBirthInput(base.birthInput, { defaultMissing: false });
       if (baseBirth && typeof base.report === 'string' && base.report.trim().length > 0) {
+        const basePastExperiences =
+          typeof base.pastExperiences === 'string'
+            ? base.pastExperiences.trim().slice(0, BAZI_PAST_EXPERIENCES_MAX)
+            : '';
         reportDraftBase = {
           birthInput: baseBirth,
           report: base.report,
           ...(typeof base.title === 'string' ? { title: base.title } : {}),
           ...(typeof base.question === 'string' ? { question: base.question } : {}),
           ...(typeof base.userQuestion === 'string' ? { userQuestion: base.userQuestion } : {}),
+          ...(basePastExperiences ? { pastExperiences: basePastExperiences } : {}),
           ...(typeof base.summary === 'string' ? { summary: base.summary } : {}),
         };
       }
     }
+
+    const activeReportPastExperiences =
+      typeof parsed.activeReportPastExperiences === 'string'
+        ? parsed.activeReportPastExperiences.trim().slice(0, BAZI_PAST_EXPERIENCES_MAX)
+        : '';
 
     return {
       version: 2,
@@ -235,6 +254,7 @@ export function loadBaziTabDraft(userId: string | null | undefined): BaziTabDraf
           ? parsed.selectedLiuNianIdx
           : 0,
       aiReport: typeof parsed.aiReport === 'string' ? parsed.aiReport : '',
+      ...(activeReportPastExperiences ? { activeReportPastExperiences } : {}),
       reportInterrupted: Boolean(parsed.reportInterrupted),
       reportError: typeof parsed.reportError === 'string' ? parsed.reportError : null,
       reportDraftBase,
