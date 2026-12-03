@@ -15,6 +15,7 @@ export interface SavedReading {
   hexagram?: { primary: string; transformed?: string };
   liuyaoReading?: IChingReading;
   baziInput?: BaziBirthInput;
+  pastExperiences?: string;
   chatHistory?: Array<{ role: 'user' | 'assistant'; text: string; timestamp?: string }>;
 }
 

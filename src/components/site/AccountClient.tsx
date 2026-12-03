@@ -10,8 +10,13 @@ import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { PAID_READINGS_ENABLED, READING_COST } from '@/lib/points/constants';
 import { parseBaziBirthInput } from '@/lib/metaphysics/bazi-input';
 import { getSavedReadings, deleteSavedReading, type SavedReading } from '@/lib/storage/reading-history';
+import {
+  deleteAccountBaziCase,
+  listAccountBaziCases,
+  mergeSavedReadings,
+} from '@/lib/storage/account-bazi-cases';
 import { MarkdownView } from '@/components/common/MarkdownView';
-import { ChevronDown, ChevronUp, Copy, Check, Trash2, MessageSquare, BookOpen, Gift, Loader2, CreditCard, Folder } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, Check, Trash2, MessageSquare, BookOpen, Gift, Loader2, CreditCard, Folder, AlertCircle, RotateCw } from 'lucide-react';
 
 interface LedgerEntry {
   id: number;
@@ -84,15 +89,57 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
   const router = useRouter();
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const { loading, user, balance, dailyClaimed, refresh } = useUser();
+  const currentUserId = user?.id ?? null;
 
-  const [ledger, setLedger] = useState<LedgerEntry[] | null>(null);
+  const [ledgerState, setLedgerState] = useState<{
+    userId: string | null;
+    entries: LedgerEntry[] | null;
+  }>({ userId: null, entries: null });
   const [claiming, setClaiming] = useState(false);
   const [claimError, setClaimError] = useState('');
-  const [savedReadings, setSavedReadings] = useState<SavedReading[]>(() =>
+  const [localReadings, setLocalReadings] = useState<SavedReading[]>(() =>
     typeof window !== 'undefined' ? getSavedReadings() : []
   );
+  const [cloudLiuyaoState, setCloudLiuyaoState] = useState<{
+    userId: string | null;
+    cases: SavedReading[];
+  }>({ userId: null, cases: [] });
+  const [cloudBaziState, setCloudBaziState] = useState<{
+    userId: string | null;
+    cases: SavedReading[];
+    error: string | null;
+  }>({ userId: null, cases: [], error: null });
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteRetryState, setDeleteRetryState] = useState<{
+    userId: string | null;
+    item: SavedReading;
+  } | null>(null);
   const [expandedReadingId, setExpandedReadingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const ledger = currentUserId && ledgerState.userId === currentUserId ? ledgerState.entries : null;
+  const activeCloudLiuyaoCases = useMemo(
+    () => (currentUserId && cloudLiuyaoState.userId === currentUserId ? cloudLiuyaoState.cases : []),
+    [currentUserId, cloudLiuyaoState]
+  );
+  const activeCloudBaziCases = useMemo(
+    () => (currentUserId && cloudBaziState.userId === currentUserId ? cloudBaziState.cases : []),
+    [currentUserId, cloudBaziState]
+  );
+  const baziCloudError =
+    currentUserId && cloudBaziState.userId === currentUserId ? cloudBaziState.error : null;
+  const deleteRetryItem =
+    currentUserId && deleteRetryState?.userId === currentUserId ? deleteRetryState.item : null;
+
+  const cloudBaziIds = useMemo(
+    () => new Set(activeCloudBaziCases.map((c) => c.id)),
+    [activeCloudBaziCases]
+  );
+
+  const savedReadings = useMemo(
+    () => mergeSavedReadings(localReadings, [...activeCloudLiuyaoCases, ...activeCloudBaziCases]),
+    [localReadings, activeCloudLiuyaoCases, activeCloudBaziCases]
+  );
 
   const groupedFolders = useMemo(() => {
     const sorted = [...savedReadings].sort(
@@ -131,10 +178,13 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
   const [redeemError, setRedeemError] = useState('');
 
   useEffect(() => {
+    if (!currentUserId) return;
+    let cancelled = false;
     // 若已登录，同步拉取云端保存的六爻会话，合并去重
-    fetch('/api/east/liuyao/sessions')
+    fetch('/api/east/liuyao/sessions', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (cancelled) return;
         if (data?.sessions && Array.isArray(data.sessions)) {
           const cloudReadings: SavedReading[] = data.sessions.map((s: {
             id: string;
@@ -161,18 +211,58 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
             }
           }));
 
-          setSavedReadings((prev) => {
-            const map = new Map<string, SavedReading>();
-            prev.forEach((r) => map.set(r.id, r));
-            cloudReadings.forEach((r) => map.set(r.id, r));
-            return Array.from(map.values()).sort(
-              (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-            );
-          });
+          setCloudLiuyaoState({ userId: currentUserId, cases: cloudReadings });
         }
       })
       .catch(() => {});
-  }, [isEn]);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, isEn]);
+
+  const loadCloudBaziCases = useCallback(async () => {
+    if (!currentUserId) return;
+    setCloudBaziState((prev) => ({
+      userId: currentUserId,
+      cases: prev.userId === currentUserId ? prev.cases : [],
+      error: null,
+    }));
+    try {
+      const cloudCases = await listAccountBaziCases();
+      setCloudBaziState({ userId: currentUserId, cases: cloudCases, error: null });
+    } catch {
+      setCloudBaziState((prev) => ({
+        userId: currentUserId,
+        cases: prev.userId === currentUserId ? prev.cases : [],
+        error: isEn
+          ? 'Could not load cloud BaZi cases. Retry to sync.'
+          : '云端八字案例加载失败，请点击重试。',
+      }));
+    }
+  }, [currentUserId, isEn]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    let cancelled = false;
+    void listAccountBaziCases()
+      .then((cloudCases) => {
+        if (cancelled) return;
+        setCloudBaziState({ userId: currentUserId, cases: cloudCases, error: null });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCloudBaziState({
+          userId: currentUserId,
+          cases: [],
+          error: isEn
+            ? 'Could not load cloud BaZi cases. Retry to sync.'
+            : '云端八字案例加载失败，请点击重试。',
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, isEn]);
 
   const handleCopySaved = (reading: SavedReading) => {
     let full = isEn ? `【YiTarot · Divination Record】\n` : `【YiTarot · 测算档案】\n`;
@@ -196,10 +286,50 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const handleDeleteSaved = (id: string) => {
-    deleteSavedReading(id);
-    setSavedReadings(prev => prev.filter(r => r.id !== id));
-    if (expandedReadingId === id) setExpandedReadingId(null);
+  const handleDeleteSaved = async (item: SavedReading) => {
+    if (deletingId) return;
+    if (currentUserId) {
+      setCloudBaziState((prev) =>
+        prev.userId === currentUserId ? { ...prev, error: null } : prev
+      );
+    }
+    setDeleteRetryState(null);
+
+    if (item.type === 'bazi' && cloudBaziIds.has(item.id)) {
+      setDeletingId(item.id);
+      try {
+        await deleteAccountBaziCase(item.id);
+        deleteSavedReading(item.id);
+        setLocalReadings((prev) => prev.filter((r) => r.id !== item.id));
+        setCloudBaziState((prev) =>
+          prev.userId === currentUserId
+            ? { ...prev, cases: prev.cases.filter((r) => r.id !== item.id), error: null }
+            : prev
+        );
+        if (expandedReadingId === item.id) setExpandedReadingId(null);
+      } catch {
+        setDeleteRetryState({ userId: currentUserId, item });
+        setCloudBaziState((prev) => ({
+          userId: currentUserId,
+          cases: prev.userId === currentUserId ? prev.cases : [],
+          error: isEn
+            ? `Failed to delete "${item.title}" from cloud. Click Retry to try again.`
+            : `从云端删除「${item.title}」失败，请点击重试。`,
+        }));
+      } finally {
+        setDeletingId(null);
+      }
+      return;
+    }
+
+    deleteSavedReading(item.id);
+    setLocalReadings((prev) => prev.filter((r) => r.id !== item.id));
+    setCloudLiuyaoState((prev) =>
+      prev.userId === currentUserId
+        ? { ...prev, cases: prev.cases.filter((r) => r.id !== item.id) }
+        : prev
+    );
+    if (expandedReadingId === item.id) setExpandedReadingId(null);
   };
 
   // 未登录 → 登录页
@@ -221,15 +351,17 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!currentUserId) return;
     let cancelled = false;
     void loadLedger().then((entries) => {
-      if (!cancelled && entries !== null) setLedger(entries);
+      if (!cancelled && entries !== null) {
+        setLedgerState({ userId: currentUserId, entries });
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [user, loadLedger]);
+  }, [currentUserId, loadLedger]);
 
   const handleClaim = async () => {
     if (claiming || dailyClaimed) return;
@@ -244,7 +376,10 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
       const data = (await res.json()) as { status?: string; message?: string };
       if (data.status === 'ok') {
         await refresh();
-        await loadLedger();
+        const entries = await loadLedger();
+        if (entries !== null && currentUserId) {
+          setLedgerState({ userId: currentUserId, entries });
+        }
       } else if (data.status === 'already_claimed') {
         await refresh();
       } else {
@@ -281,7 +416,10 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
         );
         setRedeemCode('');
         await refresh();
-        await loadLedger();
+        const entries = await loadLedger();
+        if (entries !== null && currentUserId) {
+          setLedgerState({ userId: currentUserId, entries });
+        }
       } else {
         setRedeemError(data.message || (isEn ? 'Redemption failed' : '兑换失败，请检查卡密'));
       }
@@ -293,6 +431,10 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
   };
 
   const handleSignOut = async () => {
+    setCloudLiuyaoState({ userId: null, cases: [] });
+    setCloudBaziState({ userId: null, cases: [], error: null });
+    setDeleteRetryState(null);
+    setLedgerState({ userId: null, entries: null });
     await supabase.auth.signOut();
     router.replace(`/${lang}`);
     router.refresh();
@@ -462,6 +604,32 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
         </div>
 
         <div className="mt-4 border-t border-line">
+          {baziCloudError && (
+            <div
+              role="alert"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/50 px-3.5 py-2.5 text-xs text-red-700"
+            >
+              <div className="flex items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{baziCloudError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (deleteRetryItem) {
+                    void handleDeleteSaved(deleteRetryItem);
+                  } else {
+                    void loadCloudBaziCases();
+                  }
+                }}
+                disabled={Boolean(deletingId)}
+                className="inline-flex items-center gap-1 rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+              >
+                <RotateCw className={`h-3 w-3 ${deletingId ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{isEn ? 'Retry' : '重试'}</span>
+              </button>
+            </div>
+          )}
           {savedReadings.length === 0 ? (
             <div className="py-10 text-center text-[13px] text-whisper">
               <BookOpen className="mx-auto mb-2 h-5 w-5 text-whisper" />
@@ -540,11 +708,16 @@ export function AccountClient({ lang = 'zh' }: { lang?: string }) {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleDeleteSaved(item.id)}
+                                onClick={() => void handleDeleteSaved(item)}
+                                disabled={deletingId === item.id}
                                 title={isEn ? 'Delete record' : '删除此记录'}
-                                className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-whisper transition-colors hover:border-red-300 hover:text-red-600 cursor-pointer"
+                                className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-whisper transition-colors hover:border-red-300 hover:text-red-600 cursor-pointer disabled:opacity-40"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                {deletingId === item.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                )}
                               </button>
                               <button
                                 type="button"

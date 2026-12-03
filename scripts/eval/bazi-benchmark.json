@@ -1,0 +1,97 @@
+[
+  {
+    "id": "bz-bench-01-winter-wood-tiaohou",
+    "birth": { "year": 1992, "month": 12, "day": 18, "hour": 23, "minute": 30, "gender": "male", "sect": 2 },
+    "focusArea": "career",
+    "referenceYear": 2026,
+    "expected": {
+      "mustHaveTiaoHouElement": "火",
+      "mustHaveFlags": ["cold-chart-needs-fire"],
+      "minPastEvents": 2,
+      "maxPromptChars": 8000
+    }
+  },
+  {
+    "id": "bz-bench-02-summer-fire-water",
+    "birth": { "year": 1990, "month": 6, "day": 20, "hour": 12, "minute": 0, "gender": "female", "sect": 2 },
+    "focusArea": "health",
+    "referenceYear": 2026,
+    "expected": {
+      "mustHaveTiaoHouElement": "水",
+      "mustHaveFlags": ["hot-chart-needs-water"],
+      "minPastEvents": 2,
+      "maxPromptChars": 8000
+    }
+  },
+  {
+    "id": "bz-bench-03-true-solar-urumqi",
+    "birth": { "year": 1995, "month": 8, "day": 15, "hour": 13, "minute": 10,
+      "gender": "male", "sect": 2, "longitude": 87.62, "timezoneOffset": 8, "useTrueSolarTime": true
+    },
+    "focusArea": "general",
+    "referenceYear": 2026,
+    "expected": {
+      "expectTrueSolarTime": true,
+      "minPastEvents": 2,
+      "maxPromptChars": 8000
+    }
+  },
+  {
+    "id": "bz-bench-04-china-dst-1988",
+    "birth": { "year": 1988, "month": 7, "day": 10, "hour": 9, "minute": 20,
+      "gender": "female", "sect": 2, "longitude": 116.4, "timezoneOffset": 8, "useTrueSolarTime": true
+    },
+    "focusArea": "love",
+    "referenceYear": 2026,
+    "expected": {
+      "expectTrueSolarTime": true,
+      "expectDstOffset": -60,
+      "minPastEvents": 2,
+      "maxPromptChars": 8000
+    }
+  },
+  {
+    "id": "bz-bench-05-wealth-focus",
+    "birth": { "year": 1985, "month": 3, "day": 22, "hour": 8, "minute": 30, "gender": "male", "sect": 2 },
+    "focusArea": "wealth",
+    "referenceYear": 2026,
+    "expected": {
+      "minPastEvents": 2,
+      "minAllowedRefs": 1,
+      "maxPromptChars": 8000
+    }
+  },
+  {
+    "id": "bz-bench-06-love-focus",
+    "birth": { "year": 1996, "month": 10, "day": 8, "hour": 20, "minute": 0, "gender": "female", "sect": 2 },
+    "focusArea": "love",
+    "referenceYear": 2026,
+    "expected": {
+      "minPastEvents": 2,
+      "minAllowedRefs": 1,
+      "maxPromptChars": 8000
+    }
+  },
+  {
+    "id": "bz-bench-07-young-adult-age-guard",
+    "birth": { "year": 2002, "month": 5, "day": 14, "hour": 6, "minute": 0, "gender": "male", "sect": 2 },
+    "focusArea": "career",
+    "referenceYear": 2026,
+    "expected": {
+      "forbidMinorAdultWords": true,
+      "minPastEvents": 1,
+      "maxPromptChars": 8000
+    }
+  },
+  {
+    "id": "bz-bench-08-english-output",
+    "birth": { "year": 1993, "month": 1, "day": 5, "hour": 15, "minute": 0, "gender": "female", "sect": 2 },
+    "focusArea": "general",
+    "lang": "en",
+    "referenceYear": 2026,
+    "expected": {
+      "minPastEvents": 2,
+      "maxPromptChars": 8000
+    }
+  }
+]

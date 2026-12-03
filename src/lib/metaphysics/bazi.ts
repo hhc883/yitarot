@@ -1,4 +1,5 @@
 import { Solar } from "lunar-typescript";
+import { convertToTrueSolarTime, type TrueSolarTimeResult } from "./true-solar-time";
 
 export type WuXing = "Wood" | "Fire" | "Earth" | "Metal" | "Water";
 
@@ -54,6 +55,14 @@ export interface BaZiOptions {
   sect?: 1 | 2;
   /** 返回大运步数（默认 8 步） */
   daYunCount?: number;
+  /** 出生地经度（东经为正，西经为负），用于真太阳时校准 */
+  longitude?: number;
+  /** 时区偏移（相对 UTC 小时数，默认 8） */
+  timezoneOffset?: number;
+  /** 是否启用真太阳时（传入合法 longitude 且不为 false 时启用） */
+  useTrueSolarTime?: boolean;
+  /** 出生地名称（可选元数据） */
+  birthPlace?: string;
 }
 
 export interface LiuYueItem {
@@ -161,6 +170,8 @@ export interface BaZiCalculationResult {
     currentYearGanZhi?: string;
     daYun: DaYunStep[];
   };
+  /** 真太阳时校准结果（仅启用真太阳时时返回） */
+  trueSolarTime?: TrueSolarTimeResult;
 }
 
 export const STEMS_MAP: Record<string, StemInfo> = {
@@ -584,7 +595,31 @@ export function calculateBaZi(
   options: BaZiOptions = {}
 ): BaZiCalculationResult {
   const sect: 1 | 2 = options.sect === 1 ? 1 : 2;
-  const solar = Solar.fromYmdHms(year, month, day, hour, minute, 0);
+  const hasValidLon =
+    typeof options.longitude === "number" &&
+    Number.isFinite(options.longitude) &&
+    options.longitude >= -180 &&
+    options.longitude <= 180;
+  const trueSolarTime =
+    hasValidLon && options.useTrueSolarTime !== false
+      ? convertToTrueSolarTime({
+          year,
+          month,
+          day,
+          hour,
+          minute,
+          longitude: options.longitude as number,
+          timezoneOffset: options.timezoneOffset,
+        })
+      : undefined;
+
+  const calcYear = trueSolarTime ? trueSolarTime.year : year;
+  const calcMonth = trueSolarTime ? trueSolarTime.month : month;
+  const calcDay = trueSolarTime ? trueSolarTime.day : day;
+  const calcHour = trueSolarTime ? trueSolarTime.hour : hour;
+  const calcMinute = trueSolarTime ? trueSolarTime.minute : minute;
+
+  const solar = Solar.fromYmdHms(calcYear, calcMonth, calcDay, calcHour, calcMinute, 0);
   const lunar = solar.getLunar();
   const eightChar = lunar.getEightChar();
   eightChar.setSect(sect);
@@ -833,5 +868,6 @@ export function calculateBaZi(
       currentYearGanZhi: firstLiuNian,
       daYun,
     },
+    ...(trueSolarTime ? { trueSolarTime } : {}),
   };
 }

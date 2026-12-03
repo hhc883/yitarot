@@ -6,6 +6,10 @@ export interface BaziBirthInput {
   minute: number;
   gender: 'male' | 'female';
   sect: 1 | 2;
+  longitude?: number;
+  timezoneOffset?: number;
+  useTrueSolarTime?: boolean;
+  birthPlace?: string;
 }
 
 export interface ParseBaziBirthInputOptions {
@@ -101,5 +105,52 @@ export function parseBaziBirthInput(
     return null;
   }
 
-  return { year, month, day, hour, minute, gender, sect };
+  let longitude: number | undefined;
+  if (raw.longitude !== undefined) {
+    if (typeof raw.longitude !== 'number' || !Number.isFinite(raw.longitude) || raw.longitude < -180 || raw.longitude > 180) {
+      return null;
+    }
+    longitude = raw.longitude;
+  }
+
+  let timezoneOffset: number | undefined;
+  if (raw.timezoneOffset !== undefined) {
+    if (typeof raw.timezoneOffset !== 'number' || !Number.isFinite(raw.timezoneOffset) || raw.timezoneOffset < -12 || raw.timezoneOffset > 14) {
+      return null;
+    }
+    timezoneOffset = raw.timezoneOffset;
+  }
+
+  let useTrueSolarTime: boolean | undefined;
+  if (raw.useTrueSolarTime !== undefined) {
+    if (typeof raw.useTrueSolarTime !== 'boolean') {
+      return null;
+    }
+    useTrueSolarTime = raw.useTrueSolarTime;
+  }
+
+  let birthPlace: string | undefined;
+  if (raw.birthPlace !== undefined) {
+    if (typeof raw.birthPlace !== 'string') {
+      return null;
+    }
+    const trimmedPlace = raw.birthPlace.trim();
+    if (trimmedPlace.length > 0) {
+      birthPlace = trimmedPlace.slice(0, 80);
+    }
+  }
+
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    gender,
+    sect,
+    ...(longitude !== undefined ? { longitude } : {}),
+    ...(timezoneOffset !== undefined ? { timezoneOffset } : {}),
+    ...(useTrueSolarTime !== undefined ? { useTrueSolarTime } : {}),
+    ...(birthPlace !== undefined ? { birthPlace } : {}),
+  };
 }

@@ -1,7 +1,3 @@
-import { BaZiCalculationResult } from './bazi';
-import { IChingReading } from './iching';
-import { getActiveLiuYaoSkill } from './skills/registry';
-import { streamLLM } from '@/lib/llm/adapter';
 import { discardReadingModelCompletion } from '@/lib/llm/reading-usage';
 import {
   buildBaziEvidenceBundle,
@@ -12,11 +8,34 @@ import {
   renderLocalBaziFallback,
   validateBaziEvidenceSelection,
 } from './bazi-evidence';
+import { analyzeBaziPastEvents, retrieveBaziKnowledge } from '@/lib/kb/bazi/rules';
+import { BaZiCalculationResult } from './bazi';
+import {
+  formatBaziPastExperiencesUserContext,
+  getBaziPastExperiencesGuidance,
+  getBaziPastExperiencesOfflineLimitNote,
+  parseOptionalBaziPastExperiences,
+} from './bazi-past-experiences';
+import { IChingReading } from './iching';
+import { getActiveLiuYaoSkill } from './skills/registry';
+import { streamLLM } from '@/lib/llm/adapter';
 import { retrieveKnowledge } from '@/lib/kb/retriever';
 import { buildKnowledgeBlock, buildHexSnapshot, buildLiuYaoSystem } from '@/lib/kb/context-builder';
 import { buildImagerySnapshot } from '@/lib/kb/concepts';
+import {
+  analyzeBaziV2,
+  BAZI_V2_REFERENCE_RULES_EN,
+  BAZI_V2_REFERENCE_RULES_ZH,
+  buildBaziV2System,
+  type BaziAdjudicationBundle,
+} from '@/lib/kb-v2/bazi';
+import {
+  getBaziPrimaryScopedContract,
+  getBaziPrimaryScopeMessage,
+  isBaziQuestionBlockedBeforeModel,
+  streamBaziScopedAnswer,
+} from '@/lib/llm/bazi-scoped-question';
 import { buildCeziInsightSnapshot } from '@/lib/kb/cezi';
-import { analyzeBaziPastEvents, retrieveBaziKnowledge } from '@/lib/kb/bazi/rules';
 import { retrieveMeihuaKnowledge } from '@/lib/kb/meihua';
 import { retrieveQimenKnowledge } from '@/lib/kb/qimen/rules';
 import { retrieveLiurenKnowledge } from '@/lib/kb/liuren/rules';
@@ -44,6 +63,11 @@ export interface LiuYaoStreamOptions {
   onKnowledge?: (bundle: KnowledgeBundle) => void;
 }
 
+export interface BaziStreamOptions {
+  onV2Bundle?: (bundle: BaziAdjudicationBundle) => void;
+  onScopeBlocked?: () => void;
+}
+
 export interface BaziAiRequest {
   year: number;
   month: number;
@@ -51,8 +75,15 @@ export interface BaziAiRequest {
   hour: number;
   minute?: number;
   gender: 'male' | 'female';
+  sect?: 1 | 2;
+  longitude?: number;
+  timezoneOffset?: number;
+  useTrueSolarTime?: boolean;
+  birthPlace?: string;
   name?: string;
   focusArea?: 'career' | 'wealth' | 'love' | 'health' | 'general';
+  question?: string;
+  pastExperiences?: string;
   lang?: string;
   /** 积分扣分幂等键（/api/readings/consume 返回） */
   points_ref?: string;
@@ -66,84 +97,86 @@ export interface LiuYaoAiRequest {
   points_ref?: string;
 }
 
+function getNearThreeYearsSummary(data: BaZiCalculationResult, isEn: boolean): string {
+  const nowYear = new Date().getFullYear();
+  const targetYears = [nowYear, nowYear + 1, nowYear + 2];
+  const allLiuNian = (data.yun?.daYun ?? [])
+    .filter((d) => !d.isXiaoYun)
+    .flatMap((d) => (d.liuNian ?? []).map((ln) => ({ ...ln, dy: d.ganZhi })));
+
+  const lines = targetYears.map((y) => {
+    const found = allLiuNian.find((ln) => ln.year === y);
+    if (!found) return isEn ? `- ${y}` : `- ${y}年`;
+    return isEn
+      ? `- ${y} (Age ${y - data.birthSolar.year}): ${found.ganZhi} (DaYun: ${found.dy})`
+      : `- ${y}年（${y - data.birthSolar.year}周岁）：${found.ganZhi}流年（大运：${found.dy}）`;
+  });
+  return lines.join('\n');
+}
+
 /**
- * 构造八字深度推演的 System & User Prompt
+ * 构造八字 v2 精简 User Prompt（与 System 6 段式契约严格对齐）
  */
 export function buildBaziPrompt(data: BaZiCalculationResult, req: BaziAiRequest): string {
-  const past = analyzeBaziPastEvents(data);
-  const daYunText =
-    past.pastDaYunSummary.length > 0 ? past.pastDaYunSummary.join('\n') : '暂无大运序列';
-  const pastEventsText =
-    past.keyPastEvents.length > 0
-      ? past.keyPastEvents
-          .map(
-            (e) =>
-              `- ${e.year}年（${e.age}岁，${e.liuNianGanZhi}年 / ${e.daYunGanZhi}运，流年${e.tenGod}，触发：${e.triggers.join('、')}）：${e.eventHintZh}`
-          )
-          .join('\n')
-      : '- 过往岁运整体平稳，无剧烈天克地冲年份，可结合大运十神交替节点断事。';
+  const nowYear = new Date().getFullYear();
+  const age = Math.max(0, nowYear - data.birthSolar.year);
+  const focus = req.focusArea ?? 'general';
+  const nearYears = getNearThreeYearsSummary(data, req.lang === 'en');
+  const scopedQuestion = typeof req.question === 'string' ? req.question.trim() : '';
+  const pastExperiences = typeof req.pastExperiences === 'string' ? req.pastExperiences.trim() : '';
+  const pastExperiencesBlock = pastExperiences
+    ? `\n\n${formatBaziPastExperiencesUserContext(pastExperiences, req.lang === 'en')}`
+    : '';
+
+  const tstInfoZh = data.trueSolarTime
+    ? `真太阳时已校准：${data.trueSolarTime.formattedTrueSolar}${req.birthPlace ? `（出生地：${req.birthPlace}）` : ''}`
+    : `出生公历：${data.birthSolar.year}年${data.birthSolar.month}月${data.birthSolar.day}日 ${String(data.birthSolar.hour).padStart(2, '0')}:${String(data.birthSolar.minute).padStart(2, '0')}`;
+
+  const tstInfoEn = data.trueSolarTime
+    ? `True Solar Time: ${data.trueSolarTime.formattedTrueSolar}${req.birthPlace ? ` (${req.birthPlace})` : ''}`
+    : `Solar Birth: ${data.birthSolar.year}-${data.birthSolar.month}-${data.birthSolar.day} ${String(data.birthSolar.hour).padStart(2, '0')}:${String(data.birthSolar.minute).padStart(2, '0')}`;
 
   if (req.lang === 'en') {
-    const pastEn =
-      past.keyPastEvents.length > 0
-        ? past.keyPastEvents
-            .map(
-              (e) =>
-                `- ${e.year} (Age ${e.age}, ${e.liuNianGanZhi} / ${e.daYunGanZhi} DaYun, ${e.triggers.join(', ')}): ${e.eventHintEn}`
-            )
-            .join('\n')
-        : '- Smooth past annual transitions without severe pillar clashes.';
-    return `You are a master of classical Zi Ping BaZi metaphysics and modern Jungian archetypal psychology (YiTatro Architecture).
-Querent: ${req.name || 'Querent'}, Gender: ${req.gender}, Current Age: ~${past.currentAge}
-Solar Birth: ${data.birthSolar.year}-${data.birthSolar.month}-${data.birthSolar.day} ${data.birthSolar.hour}:00, Lunar: ${data.lunarString}
-【Four Pillars】:
-- Year Pillar: ${data.pillars.year.gan}${data.pillars.year.zhi} (${data.pillars.year.shiShen || ''}, ${data.pillars.year.naYin})
-- Month Pillar: ${data.pillars.month.gan}${data.pillars.month.zhi} (${data.pillars.month.shiShen || ''}, ${data.pillars.month.naYin})
-- Day Pillar: ${data.pillars.day.gan}${data.pillars.day.zhi} (Day Master, ${data.pillars.day.naYin})
-- Hour Pillar: ${data.pillars.hour.gan}${data.pillars.hour.zhi} (${data.pillars.hour.shiShen || ''}, ${data.pillars.hour.naYin})
+    const header = `Querent: ${req.name || 'Querent'} | Gender: ${req.gender} | Age: ${age} | Focus Area: ${focus}
+${tstInfoEn} | Lunar: ${data.lunarString}
+Four Pillars: ${data.pillars.year.gan}${data.pillars.year.zhi} | ${data.pillars.month.gan}${data.pillars.month.zhi} | ${data.pillars.day.gan}${data.pillars.day.zhi} | ${data.pillars.hour.gan}${data.pillars.hour.zhi}
+Next 3 Years:
+${nearYears}`;
 
-【Day Master】: ${data.dayMaster.nameEn} (${data.dayMaster.archetypeEn})
-【Five Elements Distribution】:
-${data.fiveElements.map(e => `- ${e.element}: ${e.count} (${e.percentage}%) - ${e.status}`).join('\n')}
-【Precomputed Past Key Years (for Retrodictive Verification)】:
-${pastEn}
+    if (scopedQuestion) {
+      return `${header}${pastExperiencesBlock}
 
-Please write an objective, profound 【AI BaZi Holographic Insight】 in English. Start with concrete past-event verification using the precomputed years above so the user can verify accuracy, with markdown headings:
-# 🔍 Past-Event Verification (Retrodiction)
-# 🌟 Day Master Essence & Archetype
-# ⚖️ Five Elements Synergy & Balance
-# 💼 Career & Wealth Trajectory
-# ❤️ Romance & Relational Harmony
-# 🧭 Timing & Action Strategy`;
+<user_question>
+${scopedQuestion}
+</user_question>
+
+Answer <user_question> directly and concisely by strictly following the [BaZi V2 Focused Question Contract] and [BaZi V2 Reference & Anti-Hallucination Rules] in the system instruction. Do NOT output the 6 generic full-report headings.`;
+    }
+
+    return `${header}${pastExperiencesBlock}
+
+Strictly follow the 6-section [BaZi V2 Output Contract] and [BaZi V2 Reference & Anti-Hallucination Rules] in the system instruction.`;
   }
 
-  return `你是一位兼具正统子平八字命理精髓与实证验盘功底的资深命理宗师（YiTatro 全息推演架构）。
-求问者：${req.name || '求问者'}，性别：${req.gender === 'male' ? '男（乾造）' : '女（坤造）'}，当前虚岁：约 ${past.currentAge} 岁
-公历出生：${data.birthSolar.year}年${data.birthSolar.month}月${data.birthSolar.day}日${data.birthSolar.hour}时，农历：${data.lunarString}
-【四柱八字（含十神与纳音）】：
-- 年柱：${data.pillars.year.gan}${data.pillars.year.zhi}（${data.pillars.year.shiShen || ''}，${data.pillars.year.naYin}）
-- 月柱：${data.pillars.month.gan}${data.pillars.month.zhi}（${data.pillars.month.shiShen || ''}，${data.pillars.month.naYin}）
-- 日柱：${data.pillars.day.gan}${data.pillars.day.zhi}（日主，${data.pillars.day.naYin}）
-- 时柱：${data.pillars.hour.gan}${data.pillars.hour.zhi}（${data.pillars.hour.shiShen || ''}，${data.pillars.hour.naYin}）
+  const headerZh = `求问者：${req.name || '求问者'}｜性别：${req.gender === 'male' ? '男（乾造）' : '女（坤造）'}｜周岁：${age}岁｜关注重点：${focus}
+${tstInfoZh}｜农历：${data.lunarString}
+四柱干支：${data.pillars.year.gan}${data.pillars.year.zhi}（${data.pillars.year.shiShen || ''}）｜${data.pillars.month.gan}${data.pillars.month.zhi}（${data.pillars.month.shiShen || ''}）｜${data.pillars.day.gan}${data.pillars.day.zhi}（日主）｜${data.pillars.hour.gan}${data.pillars.hour.zhi}（${data.pillars.hour.shiShen || ''}）
+近三年流年干支：
+${nearYears}`;
 
-【日主元神】：${data.dayMaster.nameZh}（${data.dayMaster.archetypeZh}）
-【五行分布】：
-${data.fiveElements.map(e => `- ${e.elementZh}：${e.count}个 (${e.percentage}%) - ${e.statusZh}`).join('\n')}
+  if (scopedQuestion) {
+    return `${headerZh}${pastExperiencesBlock}
 
-【已行大运轨迹】：
-${daYunText}
+<user_question>
+${scopedQuestion}
+</user_question>
 
-【系统预计算 · 过往关键流年触发节点（前事验盘唯一事实依据）】：
-${pastEventsText}
+请严格按照 System 中【八字 v2 聚焦提问输出契约】【选题范围与首行门控契约】与【引用与反幻觉铁律】，直接针对 <user_question> 作答，不要套用六段式通用报告标题。`;
+  }
 
-请为求问者撰写一份有血有肉、可核验过往经历的【AI 命理全息蓝图】，**必须严格按以下标题输出，并把「前事验盘」放在第一节**：
-# 🔍 前事验盘（过往经历核验）
-（严格依据上面【已行大运轨迹】与【过往关键流年触发节点】，逐条点出 3~5 个具体年份/年龄段发生过的典型事件倾向，例如学业升迁、离乡变动、换工作、情感分合、破财或压力高峰，并附上典籍引用编号，提示求问者对照核验是否吻合）
-# 🌟 原局元神与性格底色
-# ⚖️ 五行生克与能量调候
-# 💼 事业发展与财富格局
-# ❤️ 情感姻缘与相处之道
-# 🧭 近期岁运走势与破局策略`;
+  return `${headerZh}${pastExperiencesBlock}
+
+请严格按照 System 中【八字 v2 标准六段式输出契约】与【引用与反幻觉铁律】输出完整报告。`;
 }
 
 /**
@@ -176,122 +209,221 @@ export function buildLiuYaoPrompt(req: LiuYaoAiRequest): string {
 }
 
 /**
- * 本地智能八字解读引擎（离线/免 Key 降级保障）
+ * 本地智能八字 v2 解读引擎（离线/免 Key 降级保障，严格遵守 6 段式契约）
  */
 export function generateLocalBaziReport(
   data: BaZiCalculationResult,
   lang: string = 'zh',
-  bundle?: EastCanonBundle
+  customBundle?: BaziAdjudicationBundle,
+  pastExperiences?: string
 ): string {
-  const dm = data.dayMaster;
-  const dominantElement = data.fiveElements.reduce((prev, curr) => (curr.percentage > prev.percentage ? curr : prev));
-  const lackingElement = data.fiveElements.reduce((prev, curr) => (curr.percentage < prev.percentage ? curr : prev));
-  const kb = bundle ?? retrieveBaziKnowledge(data);
-  const past = analyzeBaziPastEvents(data);
-  const pastSectionZh =
-    past.keyPastEvents.length > 0
-      ? `### 🔍 前事验盘（过往经历核验）\n以下根据你的大运与原局冲合节点反推过往关键年份，**供你对照核验命盘准确度**：\n${past.keyPastEvents
-          .map(
-            (e) =>
-              `- **${e.year} 年（${e.age} 岁 · ${e.liuNianGanZhi}年 / ${e.daYunGanZhi}运）**〔${e.triggers.join('、')}〕：${e.eventHintZh}。`
-          )
-          .join('\n')}\n\n---\n\n`
-      : '';
-  const pastSectionEn =
-    past.keyPastEvents.length > 0
-      ? `### 🔍 Past-Event Verification\nKey past turning-point years deduced from your DaYun and natal pillar clashes for accuracy verification:\n${past.keyPastEvents
-          .map(
-            (e) =>
-              `- **${e.year} (Age ${e.age}, ${e.liuNianGanZhi} / ${e.daYunGanZhi})** [${e.triggers.join(', ')}]: ${e.eventHintEn}.`
-          )
-          .join('\n')}\n\n---\n\n`
-      : '';
-  const topRefs = kb.hits.slice(0, 3);
-  const canonSectionZh =
-    topRefs.length > 0
-      ? `\n\n---\n\n### 📜 典籍依据与应期\n${topRefs
-          .map(
-            (h) =>
-              `- **〔${h.entry.source.book}·${h.entry.source.chapter}〕**：${h.entry.text}（[${h.ref}]）`
-          )
-          .join('\n')}`
-      : '';
-  const canonSectionEn =
-    topRefs.length > 0
-      ? `\n\n---\n\n### 📜 Canonical Evidence\n${topRefs
-          .map((h) => `- **${h.entry.source.book} (${h.entry.source.chapter})**: ${h.entry.text} ([${h.ref}])`)
-          .join('\n')}`
-      : '';
+  const isEn = lang === 'en';
+  const hasPastExperiences = typeof pastExperiences === 'string' && pastExperiences.trim().length > 0;
+  const offlinePastNote = hasPastExperiences
+    ? `\n\n> **${isEn ? 'Offline Limit' : '离线推演局限提示'}**：${getBaziPastExperiencesOfflineLimitNote(isEn)}`
+    : '';
+  const bundle = customBundle ?? analyzeBaziV2(data, { lang: isEn ? 'en' : 'zh' });
+  const { facts, pastEvents, matchedOverrides, matchedRules, matchedCases, ontologySlice } = bundle;
+  const favText = facts.usefulGods.favorableElements.join('、') || '水';
+  const unfavText = facts.usefulGods.unfavorableElements.join('、') || '土';
+  const primaryCite = bundle.allowedRefs[0] ? `[${bundle.allowedRefs[0]}]` : '';
+  const secondaryCite = bundle.allowedRefs[1] ? `[${bundle.allowedRefs[1]}]` : primaryCite;
+  const caseCite = matchedCases[0]?.ref ? `[${matchedCases[0].ref}]` : primaryCite;
 
-  if (lang === 'en') {
-    return `${pastSectionEn}### 🌟 Day Master Essence & Archetype
-Your Day Pillar Heavenly Stem is **【${dm.nameEn}】**, classically recognized as the archetype of “${dm.archetypeEn}”.
-${dm.essenceEn}
-You possess innate insight, strategic vision, and methodical perseverance.
+  const nearYears = getNearThreeYearsSummary(data, isEn);
 
----
+  if (isEn) {
+    const pastEn =
+      pastEvents.length > 0
+        ? pastEvents
+            .map(
+              (e) =>
+                `- \`${e.year} (Age ${e.age} · ${e.liuNianGanZhi}) -> ${e.triggers.join(', ')} (${e.polarity}) -> ${e.verifiableHintsEn}\``
+            )
+            .join('\n')
+        : '- Smooth past annual progression without severe pillar clashes.';
 
-### ⚖️ Five Elements Synergy & Balance
-In your natal chart, **【${dominantElement.element}】** energy holds prime prominence (~${dominantElement.percentage}%), while **【${lackingElement.element}】** remains latent.
-- **Dynamic Balance**: When five elements circulate freely, decisions flow with composure. Dominant energies require constructive release; latent energies benefit from mindful cultivation.
-- **Harmony Recommendation**: Integrate habits, environments, and routines aligned with ${lackingElement.element}.
+    const ovEn =
+      matchedOverrides.length > 0
+        ? matchedOverrides.map((o) => `- ${o.title}: ${o.coreLogic} [${o.ref}]`).join('\n')
+        : `- ${facts.pattern.mainPatternEn} (${facts.pattern.status}) ${primaryCite}`;
 
----
+    const rulesEn =
+      matchedRules.length > 0
+        ? matchedRules.slice(0, 3).map((r) => `- ${r.coreLogic} [${r.ref}]`).join('\n')
+        : `- ${facts.usefulGods.rationaleEn} ${primaryCite}`;
 
-### 💼 Career Trajectory & Genius Zone
-${dm.cosmicAdviceEn}
-You excel in fields requiring strategic depth, intellectual moat, or autonomous mastery over core milestones. Avoid environments paralyzed by cosmetic bureaucracy.
+    return `## 1. Chart Identity & Core Pattern
+${facts.strength.summaryEn} ${facts.tiaoHou.noteEn}
+Locked **Favorable** elements: **${facts.usefulGods.favorableElements.join(', ')}**; **Unfavorable** elements: **${facts.usefulGods.unfavorableElements.join(', ')}** ${primaryCite}.
+${ovEn}
 
----
+## 2. Past-Event Verification
+${pastEn}
 
-### 🪙 Wealth Blueprint & Financial Timing
-Wealth roots in sustainable production and disciplined constraints. For you, prosperity follows a **"compounding value curve"**—protect foundational assets and deepen your skill moats rather than pursuing high-frequency speculation.
+## 3. Personality & Innate Talents
+${data.dayMaster.essenceEn}
+${rulesEn}
 
----
+## 4. Career, Wealth & Relationships
+${data.dayMaster.cosmicAdviceEn}
+Spouse Palace (${facts.spousePalace.branch}) holds ${facts.spousePalace.mainTenGod} (${facts.spousePalace.isFavorable ? 'favorable' : 'challenging'})${facts.spousePalace.interactions.length ? `; dynamics: ${facts.spousePalace.interactions.join(', ')}` : ''} ${secondaryCite}.
 
-### ❤️ Romance & Relational Harmony
-In intimate partnerships, you value mental alignment and respected boundaries. Cultivating warmth and vulnerable authenticity provides enduring emotional security.
+## 5. Luck Cycle & 3-Year Forecast
+${nearYears}
 
----
-
-### 🧭 Action Strategy & Cosmic Balance
-- 💡 **Harmonization**: ${data.elementRecommendationsEn}
-- 🌿 **Mindset**: Align with natural rhythm; clarity emerges from inner stillness.${canonSectionEn}`;
+## 6. Actionable Strategy (If… then…)
+- If facing major career or financial decisions, then prioritize ${facts.usefulGods.favorableElements[0] ?? 'balanced'} domains and structured execution ${caseCite}.
+- If encountering high-pressure cycles in ${facts.usefulGods.unfavorableElements[0] ?? 'unfavorable'} years, then strengthen boundaries and avoid over-leveraging.
+- If navigating relationship friction, then rely on clear, scheduled communication rather than impulsive reactions.${offlinePastNote}`;
   }
 
-  return `${pastSectionZh}### 🌟 原局元神与性格底色
-你的日柱天干为**【${dm.nameZh}】**，在古典命理中被称为“${dm.archetypeZh}”。
-${dm.essenceZh}
-你天生具有深厚的领悟力与稳健的步调，但在面对突如其来的变化时，有时容易陷入过度思虑。
+  const pastZh =
+    pastEvents.length > 0
+      ? pastEvents
+          .map(
+            (e) =>
+              `- \`${e.year}年（${e.age}周岁·${e.liuNianGanZhi}）→ ${e.triggers.join('、')}（${e.polarity}）→ ${e.verifiableHintsZh}\``
+          )
+          .join('\n')
+      : '- 过往岁运整体平稳推进，无剧烈反吟或天克地冲节点。';
 
----
+  const ovZh =
+    matchedOverrides.length > 0
+      ? matchedOverrides.map((o) => `- **${o.title}**：${o.coreLogic} [${o.ref}]`).join('\n')
+      : `- **${facts.pattern.mainPatternZh}（${facts.pattern.status}）**：${facts.usefulGods.rationaleZh} ${primaryCite}`;
 
-### ⚖️ 五行生克与能量调候
-原局中，你的五行以**【${dominantElement.elementZh}】**气场最为旺盛（占比约 ${dominantElement.percentage}%），而**【${lackingElement.elementZh}】**能量相对潜藏。
-- **生克动态**：五行流通顺畅则诸事从容，旺者宜泄宜化，弱者需培需扶。
-- **调候重点**：在日常生活与职业规划中，注重补充【${lackingElement.elementZh}】属性的思维方式与生活习惯。
+  const rulesZh =
+    matchedRules.length > 0
+      ? matchedRules.slice(0, 3).map((r) => `- ${r.coreLogic}（${r.modernMapping}）[${r.ref}]`).join('\n')
+      : `- ${facts.usefulGods.rationaleZh} ${primaryCite}`;
 
----
+  return `## 一、命局定性与核心格局
+${facts.strength.summaryZh} ${facts.tiaoHou.noteZh}
+最终锁定**喜用神**为**${favText}**，**忌神**为**${unfavText}**${facts.usefulGods.conflictNoteZh ? `（${facts.usefulGods.conflictNoteZh}）` : ''} ${primaryCite}。
+${ovZh}
 
-### 💼 事业发展与天赋赛道
-${dm.cosmicAdviceZh}
-在职业发展上，你适合需要深度专研、战略谋划或独立把控核心环节的领域。尽量避免在流于形式、琐碎内耗的环境中空转，专注打磨你的不可替代性。
+## 二、前事验盘（关键过往年份复核）
+${pastZh}
 
----
+## 三、性格底色与天赋赛道
+${data.dayMaster.essenceZh}
+${rulesZh}
 
-### 🪙 财富格局与进财指南
-财星依附于食伤生发或官杀约束。对于你而言，财富属于**“长线复利型”**，宜守正出奇，重视资产的稳固与技能护城河，避免盲目追逐高杠杆短期投机。
+## 四、事业财富与婚恋关系
+${ontologySlice}
+夫妻宫（日支${facts.spousePalace.branch}）主星为**${facts.spousePalace.mainTenGod}**（${facts.spousePalace.isFavorable ? '为喜用' : '非喜用'}）${facts.spousePalace.interactions.length ? `，互动特征：${facts.spousePalace.interactions.join('、')}` : ''} ${secondaryCite}。
 
----
+## 五、大运流年趋势（当前大运与近 3 年）
+${nearYears}
+结合喜用五行「${favText}」与忌神「${unfavText}」审视近三年流年干支生克，逢喜用生扶之年宜主动出击放大筹码，逢忌神重压之年重在守住现金流与主业护城河 ${caseCite}。
 
-### ❤️ 情感姻缘与相处之道
-在亲密关系中，你注重精神层面的同频与彼此尊重的界限。学会适度放下防备与理智审视，用柔软的温度给予伴侣安全感，将收获相濡以沫的良缘。
+## 六、趋吉避凶与落地建议（若…则…）
+- 若面临行业赛道或工作平台抉择，则优先向喜用五行「${favText}」对应的领域与岗位靠拢 ${primaryCite}。
+- 若流年进入忌神「${unfavText}」主导的高压期，则严控高杠杆投机与盲目担保，把精力聚焦在确定性主业与健康作息上。
+- 若亲密关系或合作中出现沟通摩擦，则用明确边界与书面契约取代情绪化内耗。${offlinePastNote}`;
+}
 
----
+/**
+ * 本地八字 v2 聚焦提问离线兜底引擎（当大模型离线时直出：绝不伪装成六段式通用报告，明确说明依据与离线局限）
+ */
+export function generateLocalBaziScopedReport(
+  data: BaZiCalculationResult,
+  req: BaziAiRequest,
+  customBundle?: BaziAdjudicationBundle
+): string {
+  const isEn = req.lang === 'en';
+  const question = typeof req.question === 'string' ? req.question.trim() : '';
+  const hasPastExperiences = typeof req.pastExperiences === 'string' && req.pastExperiences.trim().length > 0;
+  if (!question) {
+    return generateLocalBaziReport(data, isEn ? 'en' : 'zh', customBundle, req.pastExperiences);
+  }
+  const pastLimitSuffix = hasPastExperiences ? ` ${getBaziPastExperiencesOfflineLimitNote(isEn)}` : '';
 
-### 🧭 后天补运与破局策略
-- 💡 **调和建议**：${data.elementRecommendationsZh}
-- 🌿 **心性修炼**：顺应自然节律，知止而有定，定而后能安。${canonSectionZh}`;
+  const bundle = customBundle ?? analyzeBaziV2(data, { focusArea: req.focusArea, lang: isEn ? 'en' : 'zh' });
+  const { facts, matchedOverrides, matchedRules, matchedCases } = bundle;
+  const topEvidence = matchedOverrides[0] ?? matchedRules[0] ?? matchedCases[0];
+  const citeTag = topEvidence ? ` [${topEvidence.ref}]` : bundle.allowedRefs[0] ? ` [${bundle.allowedRefs[0]}]` : '';
+  const nearYears = getNearThreeYearsSummary(data, isEn);
+
+  if (isEn) {
+    const fav = facts.usefulGods.favorableElements.join(', ') || 'Balanced';
+    const unfav = facts.usefulGods.unfavorableElements.join(', ') || 'Excess';
+    const qLower = question.toLowerCase();
+    const focusedPoints: string[] = [];
+
+    if (/love|marriage|spouse|relationship|partner/.test(qLower)) {
+      focusedPoints.push(
+        `- **Relationship Evidence**: Spouse Palace (${facts.spousePalace.branch}) holds **${facts.spousePalace.mainTenGod}** (${facts.spousePalace.isFavorable ? 'favorable' : 'challenging'})${facts.spousePalace.interactions.length ? `; interactions: ${facts.spousePalace.interactions.join(', ')}` : ''}.${citeTag}`
+      );
+    } else if (/wealth|money|invest|income|finance/.test(qLower)) {
+      focusedPoints.push(
+        `- **Wealth Evidence**: Prioritize **${fav}**-aligned income streams and avoid high-leverage risks during **${unfav}**-dominant cycles.${citeTag}`
+      );
+    } else if (/health|body|stress|sleep/.test(qLower)) {
+      focusedPoints.push(
+        `- **Health & Climate Evidence**: ${facts.tiaoHou.noteEn} Support balance via **${fav}**.${citeTag}`
+      );
+    } else if (/year|next|timing|when|cycle|202\d/.test(qLower)) {
+      focusedPoints.push(`- **Near-Term Cycle Evidence**:\n${nearYears}${citeTag}`);
+    } else {
+      focusedPoints.push(
+        `- **Chart & Direction Evidence**: **${facts.pattern.mainPatternEn}** (${facts.pattern.status}) favors **${fav}** roles and environments.${citeTag}`
+      );
+    }
+
+    if (topEvidence) {
+      focusedPoints.push(`- **Matched Canonical Rule**: ${topEvidence.coreLogic} [${topEvidence.ref}]`);
+    }
+    if (data.trueSolarTime) {
+      focusedPoints.push(`- **True Solar Time**: ${data.trueSolarTime.formattedTrueSolar}`);
+    }
+
+    return `Focused answer for **"${question}"** (offline deterministic V2 summary):
+
+- **Locked Chart Basis**: ${facts.fourPillarsText} | ${facts.strength.summaryEn} | Favorable: **${fav}** | Unfavorable: **${unfav}**
+${focusedPoints.join('\n')}
+
+> **Offline Provider Limit**: The AI model provider is currently offline or unavailable. This response only surfaces deterministic natal chart facts and matched V2 canonical evidence—it cannot perform open-ended synthesis, infer unmodeled external details, or replace a live model reading for nuanced sub-questions.${pastLimitSuffix}`;
+  }
+
+  const fav = facts.usefulGods.favorableElements.join('、') || '中和';
+  const unfav = facts.usefulGods.unfavorableElements.join('、') || '偏枯';
+  const focusedPoints: string[] = [];
+
+  if (/(感情|婚姻|对象|恋爱|配偶|桃花|结婚|分手)/.test(question)) {
+    focusedPoints.push(
+      `- **婚恋盘面依据**：日支夫妻宫为「${facts.spousePalace.branch}」，主星**${facts.spousePalace.mainTenGod}**（${facts.spousePalace.isFavorable ? '为喜用' : '非喜用'}）${facts.spousePalace.interactions.length ? `，互动特征：${facts.spousePalace.interactions.join('、')}` : ''}。${citeTag}`
+    );
+  } else if (/(财|钱|投资|理财|副业|收入|买房)/.test(question)) {
+    focusedPoints.push(
+      `- **财富盘面依据**：以锁定喜用五行「**${fav}**」为主轴配置资源，逢忌神「**${unfav}**」重压期严控高杠杆与担保。${citeTag}`
+    );
+  } else if (/(健康|身体|睡眠|情绪|压力)/.test(question)) {
+    focusedPoints.push(
+      `- **调候与健康依据**：${facts.tiaoHou.noteZh}日常调养宜偏向喜用五行「**${fav}**」。${citeTag}`
+    );
+  } else if (/(今年|明年|后年|流年|大运|何时|什么时候|202\d)/.test(question)) {
+    focusedPoints.push(`- **近三年岁运依据**：\n${nearYears}${citeTag}`);
+  } else {
+    focusedPoints.push(
+      `- **格局与方向依据**：原局为**${facts.pattern.mainPatternZh}（${facts.pattern.status}）**，优先匹配喜用五行「**${fav}**」相关赛道，避开「**${unfav}**」消耗方向。${citeTag}`
+    );
+  }
+
+  if (topEvidence) {
+    focusedPoints.push(`- **命中经典断法**：${topEvidence.coreLogic}（${topEvidence.modernMapping}）[${topEvidence.ref}]`);
+  }
+  if (data.trueSolarTime) {
+    focusedPoints.push(`- **真太阳时校准**：${data.trueSolarTime.formattedTrueSolar}`);
+  }
+
+  return `针对你的问题「**${question}**」，基于八字 v2 确定性盘面事实回复如下：
+
+- **锁定盘面锚点**：${facts.fourPillarsText}｜${facts.strength.summaryZh}｜喜用：**${fav}**｜忌神：**${unfav}**
+${focusedPoints.join('\n')}
+
+> **离线推演局限提示**：当前大模型通道离线或受限，以上仅基于本地确定性排盘事实与已匹配的 v2 典籍证据作客观提取，无法进行开放式综合推演，也无法推断盘面模型之外的现实细节。${pastLimitSuffix}`;
 }
 
 /**
@@ -462,12 +594,15 @@ export async function* streamLiuYaoReading(
   }
 }
 
+/**
+ * 八字命理流式输出适配器
+ */
 const BAZI_SELECTION_MAX_CHARS = 2000;
 
 /**
  * 八字命理流式输出适配器（模型仅筛选已核验盘面证据 ID，全文由服务端确定性渲染）
  */
-export async function* streamBaziReading(data: BaZiCalculationResult, req: BaziAiRequest): AsyncGenerator<string, void, unknown> {
+async function* streamVerifiedBaziOverview(data: BaZiCalculationResult, req: BaziAiRequest): AsyncGenerator<string, void, unknown> {
   const focus = normalizeBaziFocus(req.focusArea);
   const lang = normalizeBaziLang(req.lang);
   const evidenceBundle = buildBaziEvidenceBundle(data);
@@ -563,6 +698,110 @@ export async function* streamBaziReading(data: BaZiCalculationResult, req: BaziA
   const fullReport = `${baseReport}${sourcesSection}${timelineSection}`;
   if (fullReport) {
     yield fullReport;
+  }
+}
+
+export async function* streamBaziReading(
+  data: BaZiCalculationResult,
+  req: BaziAiRequest,
+  options?: BaziStreamOptions
+): AsyncGenerator<string, void, unknown> {
+  const v2Lang = req.lang === 'en' ? 'en' : 'zh';
+  const isEn = v2Lang === 'en';
+  const scopedQuestion = typeof req.question === 'string' ? req.question.trim() : '';
+  const parsedPast = parseOptionalBaziPastExperiences(req.pastExperiences, isEn);
+  if (!parsedPast.ok) {
+    throw new Error(parsedPast.error);
+  }
+  const pastExperiences = parsedPast.value;
+  if (!scopedQuestion && !pastExperiences) {
+    yield* streamVerifiedBaziOverview(data, req);
+    return;
+  }
+
+  if (scopedQuestion && isBaziQuestionBlockedBeforeModel(scopedQuestion)) {
+    options?.onScopeBlocked?.();
+    yield getBaziPrimaryScopeMessage(isEn);
+    return;
+  }
+
+  const bundle = analyzeBaziV2(data, { focusArea: req.focusArea, lang: v2Lang });
+  options?.onV2Bundle?.(bundle);
+
+  const normalizedReq: BaziAiRequest = {
+    ...req,
+    question: scopedQuestion || undefined,
+    pastExperiences,
+  };
+  const userPrompt = buildBaziPrompt(data, normalizedReq);
+
+  if (scopedQuestion) {
+    const systemInstruction = [
+      isEn ? BAZI_V2_REFERENCE_RULES_EN : BAZI_V2_REFERENCE_RULES_ZH,
+      getBaziPrimaryScopedContract(isEn),
+      ...(pastExperiences ? [getBaziPastExperiencesGuidance(isEn)] : []),
+      bundle.adjudicationPromptBlock,
+    ].join('\n\n');
+
+    let streamedAccepted = false;
+    let fallbackUsed = false;
+    try {
+      for await (const chunk of streamBaziScopedAnswer(
+        streamLLM({
+          systemInstruction,
+          messages: [{ role: 'user', content: userPrompt }],
+          maxContextChars: 24000,
+        }),
+        { allowedRefs: bundle.allowedRefs }
+      )) {
+        if (!chunk) continue;
+        if (chunk.trim().length > 0) {
+          streamedAccepted = true;
+        }
+        yield chunk;
+      }
+    } catch (err) {
+      if (streamedAccepted) throw err;
+      fallbackUsed = true;
+      console.warn('大模型（DeepSeek/Gemini）调用受限，平滑切换至内置八字 v2 聚焦离线引擎:', err);
+      const fullText = generateLocalBaziScopedReport(data, normalizedReq, bundle);
+      const parts = fullText.split(/(?<=\n|。|！|？|：|；|\*\*)/);
+      for (const p of parts) {
+        yield p;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    }
+
+    if (!fallbackUsed && !streamedAccepted) {
+      options?.onScopeBlocked?.();
+      yield getBaziPrimaryScopeMessage(isEn);
+    }
+    return;
+  }
+
+  const systemInstruction = buildBaziV2System({
+    lang: v2Lang,
+    bundle,
+    extraBlocks: pastExperiences ? [getBaziPastExperiencesGuidance(isEn)] : undefined,
+  });
+
+  try {
+    yield* streamLLM({
+      systemInstruction,
+      messages: [{ role: 'user', content: userPrompt }],
+      maxContextChars: 24000,
+    });
+    return;
+  } catch (err) {
+    console.warn('大模型（DeepSeek/Gemini）调用受限，平滑切换至内置八字 v2 命理引擎:', err);
+  }
+
+  // 本地专家引擎流式输出
+  const fullText = generateLocalBaziReport(data, v2Lang, bundle, pastExperiences);
+  const parts = fullText.split(/(?<=\n|。|！|？|：|；|\*\*)/);
+  for (const p of parts) {
+    yield p;
+    await new Promise(r => setTimeout(r, 20));
   }
 }
 
