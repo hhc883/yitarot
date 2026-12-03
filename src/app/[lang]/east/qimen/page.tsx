@@ -1,5 +1,5 @@
-import type { Metadata } from 'next';
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import { QimenBoardWidget } from '@/components/east/QimenBoardWidget';
 import { JsonLd } from '@/components/seo/JsonLd';
 import {

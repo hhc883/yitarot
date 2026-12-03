@@ -28,13 +28,13 @@ export async function generateMetadata({
     lang,
     routePath: '/love',
     title: isEn
-      ? 'Love Tarot Reading - Relationship Mirror & Next Step Spread'
+      ? 'Free Love Tarot Reading - 3-Card Relationship Spread'
       : '爱情塔罗｜情感关系镜像·对方视角与下一步指引',
     description: isEn
-      ? 'Choose your relationship situation and draw three tarot cards to explore your perspective, your partner’s inner stance, and a constructive next step.'
+      ? 'Choose your relationship context and draw three free love tarot cards to reflect on your perspective, theirs, and a constructive next step.'
       : '选择当前情感状态（暧昧、恋爱、复合或沟通），抽取三张塔罗牌，照见自我真实感受、对方内心视角与关系破局方向。',
     keywords: isEn
-      ? ['Love tarot', 'Relationship tarot spread', 'Does he love me tarot', 'Reconciliation tarot']
+      ? ['Free love tarot reading', 'Love tarot', '3 card love spread', 'Relationship tarot', 'Reconciliation tarot']
       : ['爱情塔罗', '情感占卜', '复合塔罗', '对方心里想法塔罗', '三张牌爱情牌阵']
   });
 }
@@ -75,11 +75,11 @@ export default async function LovePage({
       </Link>
       <div className="mb-8 mt-3 max-w-2xl sm:mb-10">
         <h1 className="font-serif text-[30px] font-semibold leading-tight tracking-tight sm:text-[40px]">
-          {isEn ? 'Love Tarot' : '爱情塔罗'}
+          {isEn ? 'Free Love Tarot Reading' : '爱情塔罗'}
         </h1>
         <p className="mt-3 text-base leading-relaxed text-neutral-600">
           {isEn
-            ? 'Choose your relationship situation and draw three cards to explore your perspective, theirs, and a possible next step.'
+            ? 'Choose your relationship context—such as crush, partner, conflict, or ex—and draw three cards to reflect on questions like "What is he thinking?" Results support personal clarity and reflection rather than stating another person’s thoughts as fact.'
             : '选择适合你的情境，抽三张牌，分别看看自己的感受、对方的视角和可以尝试的下一步。'}
         </p>
       </div>

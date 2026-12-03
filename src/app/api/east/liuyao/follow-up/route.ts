@@ -4,11 +4,13 @@ import { normalizeIChingReading, IChingReading } from '@/lib/metaphysics/iching'
 import { getActiveLiuYaoSkill } from '@/lib/metaphysics/skills/registry';
 import { streamLLM } from '@/lib/llm/adapter';
 import { createSupabaseServerClient, getSupabaseUser } from '@/lib/supabase/server';
-import { retrieveKnowledge } from '@/lib/kb/retriever';
-import { buildKnowledgeBlock, buildHexSnapshot, buildLiuYaoSystem } from '@/lib/kb/context-builder';
-import { buildImagerySnapshot } from '@/lib/kb/concepts';
+import { buildHexSnapshot } from '@/lib/kb/context-builder';
+import {
+  analyzeLiuYaoV2,
+  auditLiuYaoV2Report,
+  buildLiuYaoV2System,
+} from '@/lib/kb-v2/liuyao';
 import { buildFollowUpMessages, ConversationTurn } from '@/lib/llm/conversation';
-import { auditLiuYaoReport } from '@/lib/kb/guard';
 import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 interface FollowUpRequest {
@@ -39,7 +41,7 @@ function sanitizeFirstReport(raw?: unknown): string {
 
 function extractAnchor(report: string): string {
   if (!report) return '';
-  const match = report.match(/##\s*一、结论([\s\S]*?)(?=##|$)/);
+  const match = report.match(/##\s*一、(?:核心)?结论([\s\S]*?)(?=##|$)/);
   if (match && match[1].trim()) {
     const text = match[1].trim();
     return text.length > 400 ? text.slice(0, 400) + '…' : text;
@@ -137,13 +139,8 @@ export async function POST(req: NextRequest) {
       ? [{ role: 'assistant', content: clientReportSummary }, ...history]
       : history;
 
-    // 5. 知识库检索（与首解同一套）
-    const bundle = retrieveKnowledge({
-      question,
-      reading,
-      lang: lang === 'en' ? 'en' : 'zh'
-    });
-    const { block } = buildKnowledgeBlock(bundle);
+    // 5. v2 神经符号知识库裁决与证据包
+    const v2Bundle = analyzeLiuYaoV2(question, reading);
 
     // 6. messages：预算 8000 字符
     const { messages: llmMessages } = buildFollowUpMessages({
@@ -163,18 +160,16 @@ export async function POST(req: NextRequest) {
 2. 紧扣原卦之动爻与用神在月日生克下的演进态势，直接犀利切中问题核心；
 3. 给出切实的具体时间窗（如应期月日、出空之时）或行动抉择指引。`;
 
-    const langInstruction = lang === 'en' ? 'Please respond fluently in English.' : '请使用地道典雅的中文易学风格作答。';
+    const langInstruction = lang === 'en' ? 'Please respond fluently in English.' : '请使用地道现代、直击核心的中文风格作答。';
 
     // 8. 组装 System Instruction
-    const systemInstruction = buildLiuYaoSystem({
+    const systemInstruction = buildLiuYaoV2System({
       lang: lang === 'en' ? 'en' : 'zh',
       skillInstruction: activeSkill.systemInstruction,
-      snapshot: buildHexSnapshot(reading, lang),
-      block,
-      yongShenNote: `用神判定：${bundle.yongShen.reason}`,
-      imageryNote: lang === 'en' ? undefined : buildImagerySnapshot(reading, bundle.yongShen.primary),
+      hexSnapshot: buildHexSnapshot(reading, lang),
+      bundle: v2Bundle,
       anchor,
-      extraPrompt: `${followUpRule}\n\n${langInstruction}`
+      extraBlocks: [followUpRule, langInstruction]
     });
 
     const tracker = createReadingUsageTracker(spend.userId, 'liuyao', 'follow_up', req.signal);
@@ -198,15 +193,13 @@ export async function POST(req: NextRequest) {
           }
 
           // 流结束后审计
-          if (bundle) {
-            const audit = auditLiuYaoReport(fullResponseText, {
-              allowedRefs: bundle.hits.map(h => h.ref),
-              reading,
-              lang: lang === 'en' ? 'en' : 'zh'
-            });
-            if (!audit.ok) {
-              console.warn('[liuyao-guard][follow-up]', audit.issues);
-            }
+          const audit = auditLiuYaoV2Report(
+            fullResponseText,
+            v2Bundle,
+            lang === 'en' ? 'en' : 'zh'
+          );
+          if (!audit.ok || audit.issues.some((i) => i.severity === 'warn')) {
+            console.warn('[liuyao-v2-guard][follow-up]', audit.issues);
           }
 
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));

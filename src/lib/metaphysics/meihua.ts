@@ -1,6 +1,15 @@
-import { Solar } from "lunar-typescript";
-import { findMatchingMeihuaCase, getTrigramImagery, type MeihuaCaseEntry, type TrigramWanwuDetail } from '@/lib/kb/meihua';
-import { lookupEntryByBinary } from './hexagrams64';
+import { Solar } from 'lunar-typescript';
+import { LINE_TEXTS } from '@/lib/kb/canon';
+import { hexagramSymbol, lookupEntryByBinary } from './hexagrams64';
+
+export const MEIHUA_TIME_MIN = '1900-01-01T00:00:00';
+export const MEIHUA_TIME_MAX = '2100-12-31T23:59:59';
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+const BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'] as const;
+const BRANCHES_EN: Record<string, string> = {
+  子: 'Zi', 丑: 'Chou', 寅: 'Yin', 卯: 'Mao', 辰: 'Chen', 巳: 'Si',
+  午: 'Wu', 未: 'Wei', 申: 'Shen', 酉: 'You', 戌: 'Xu', 亥: 'Hai'
+};
 
 export interface TrigramInfo {
   number: number; // 1 to 8
@@ -52,6 +61,163 @@ export interface MeihuaRefHexagram {
   lines: boolean[];
 }
 
+export interface MeihuaCalculationBasis {
+  mode: MeihuaCastMode;
+  methodZh: string;
+  methodEn: string;
+  beijingTime?: string;
+  lunarYearGanZhi?: string;
+  yearBranch?: string;
+  yearBranchEn?: string;
+  yearBranchNum?: number;
+  lunarMonth?: number;
+  lunarMonthZh?: string;
+  isLeapMonth?: boolean;
+  lunarDay?: number;
+  lunarDayZh?: string;
+  hourBranch?: string;
+  hourBranchEn?: string;
+  hourBranchNum?: number;
+  sumUpper?: number;
+  sumLower?: number;
+  inputNumbers?: number[];
+  remainders: {
+    upper: number;
+    lower: number;
+    moving: number;
+    upperRawMod: number;
+    lowerRawMod: number;
+    movingRawMod: number;
+  };
+  conventionNoteZh: string;
+  conventionNoteEn: string;
+}
+
+export interface MeihuaSourceRef {
+  id: 'meihua.v1.time' | 'meihua.v1.mutual' | 'meihua.v2.tiyong' | 'meihua.v2.guaduan' | 'meihua.v2.zhanbu';
+  bookZh: string;
+  bookEn: string;
+  chapterZh: string;
+  chapterEn: string;
+  url: string;
+}
+
+export const MEIHUA_SOURCES: Record<MeihuaSourceRef['id'], MeihuaSourceRef> = {
+  'meihua.v1.time': {
+    id: 'meihua.v1.time',
+    bookZh: '《梅花易数》卷一',
+    bookEn: 'Meihua Yishu, Vol. 1',
+    chapterZh: '年月日时起例',
+    chapterEn: 'Year-Month-Day-Hour Casting',
+    url: 'https://zh.wikisource.org/zh-hant/梅花易數/卷一#年月日時起例'
+  },
+  'meihua.v1.mutual': {
+    id: 'meihua.v1.mutual',
+    bookZh: '《梅花易数》卷一',
+    bookEn: 'Meihua Yishu, Vol. 1',
+    chapterZh: '互卦起例',
+    chapterEn: 'Constructing the Nuclear Trigrams',
+    url: 'https://zh.wikisource.org/zh-hant/梅花易數/卷一#互卦起例'
+  },
+  'meihua.v2.tiyong': {
+    id: 'meihua.v2.tiyong',
+    bookZh: '《梅花易数》卷二',
+    bookEn: 'Meihua Yishu, Vol. 2',
+    chapterZh: '体用总诀',
+    chapterEn: 'General Principles of Ti & Yong (体用总诀)',
+    url: 'https://zh.wikisource.org/zh-hant/梅花易數/卷二#體用總訣'
+  },
+  'meihua.v2.guaduan': {
+    id: 'meihua.v2.guaduan',
+    bookZh: '《梅花易数》卷二',
+    bookEn: 'Meihua Yishu, Vol. 2',
+    chapterZh: '卦断遗论',
+    chapterEn: 'Supplementary Discourse on Hexagram Judgment (卦断遗论)',
+    url: 'https://zh.wikisource.org/zh-hant/梅花易數/卷二#卦斷遺論'
+  },
+  'meihua.v2.zhanbu': {
+    id: 'meihua.v2.zhanbu',
+    bookZh: '《梅花易数》卷二',
+    bookEn: 'Meihua Yishu, Vol. 2',
+    chapterZh: '占卜总决',
+    chapterEn: 'General Summary of Divination (占卜总决)',
+    url: 'https://zh.wikisource.org/zh-hant/梅花易數/卷二#占卜總決'
+  }
+};
+
+export type ComparisonStage = 'primary_use' | 'mutual_upper' | 'mutual_lower' | 'transformed_use';
+
+export type RelationDirection =
+  | 'target_generates_body'
+  | 'body_overcomes_target'
+  | 'same'
+  | 'body_generates_target'
+  | 'target_overcomes_body';
+
+export interface StageComparison {
+  stage: ComparisonStage;
+  stageLabelZh: string;
+  stageLabelEn: string;
+  stageRoleZh: string;
+  stageRoleEn: string;
+  body: TrigramInfo;
+  target: TrigramInfo;
+  direction: RelationDirection;
+  directionLabelZh: string;
+  directionLabelEn: string;
+  polarity: 'supportive' | 'draining_or_pressured';
+  ruleTextZh: string;
+  ruleTextEn: string;
+  source: MeihuaSourceRef;
+}
+
+export interface MeihuaSynthesis {
+  comparisons: StageComparison[];
+  hasMixedSignals: boolean;
+  headlineZh: string;
+  headlineEn: string;
+  summaryZh: string;
+  summaryEn: string;
+  sources: MeihuaSourceRef[];
+}
+
+export interface MeihuaAssessments {
+  seasonal: {
+    status: 'not_assessed';
+    hasDateContext: boolean;
+    labelZh: string;
+    labelEn: string;
+    reasonZh: string;
+    reasonEn: string;
+  };
+  externalOmens: {
+    status: 'not_assessed';
+    labelZh: string;
+    labelEn: string;
+    reasonZh: string;
+    reasonEn: string;
+  };
+}
+
+export interface MeihuaIChingCanon {
+  primary: {
+    number: number;
+    nameZh: string;
+    nameEn: string;
+    judgmentZh: string;
+    imageZh: string;
+  };
+  transformed: {
+    number: number;
+    nameZh: string;
+    nameEn: string;
+    judgmentZh: string;
+    imageZh: string;
+  };
+  movingLineNumber: number;
+  movingLineText: string | null;
+}
+
 export interface MeihuaDivinationResult {
   question: string;
   castMode: MeihuaCastMode;
@@ -87,6 +253,7 @@ export interface MeihuaDivinationResult {
   cuoGua?: MeihuaRefHexagram;
   /** 综卦（[参II]：六爻倒置） */
   zongGua?: MeihuaRefHexagram;
+  basis: MeihuaCalculationBasis;
   primaryHexagram: {
     upper: TrigramInfo;
     lower: TrigramInfo;
@@ -100,17 +267,21 @@ export interface MeihuaDivinationResult {
     trigram: TrigramInfo;
     position: "upper" | "lower";
     role: "体卦 (我方/所占之事)";
+    roleEn?: string;
   };
   applicationTrigram: {
     trigram: TrigramInfo;
     position: "upper" | "lower";
     role: "用卦 (事态/对方境遇)";
+    roleEn?: string;
   };
   mutualHexagram: {
+    basis: 'primary' | 'transformed';
     upper: TrigramInfo;
     lower: TrigramInfo;
     fullNameZh: string;
     fullNameEn?: string;
+    symbol?: string;
     summaryZh: string;
     summaryEn?: string;
   };
@@ -119,38 +290,14 @@ export interface MeihuaDivinationResult {
     lower: TrigramInfo;
     fullNameZh: string;
     fullNameEn?: string;
+    symbol?: string;
     changedApplication: TrigramInfo;
     summaryZh: string;
     summaryEn?: string;
   };
-  wuxingRelation: {
-    type: "use_generates_body" | "body_overcomes_use" | "same" | "body_generates_use" | "use_overcomes_body";
-    levelZh: "大吉" | "中吉" | "平顺" | "耗神" | "遇阻";
-    levelEn?: string;
-    headlineZh: string;
-    headlineEn?: string;
-    analysisZh: string;
-    analysisEn?: string;
-  };
-  decisionActionZh: {
-    verdict: string; // 直决断语
-    suitable: string[]; // 宜
-    unsuitable: string[]; // 忌
-    tacticalAdvice: string; // 战术策略
-  };
-  decisionActionEn?: {
-    verdict: string;
-    suitable: string[];
-    unsuitable: string[];
-    tacticalAdvice: string;
-  };
-  /** 邵康节《梅花易数》经典实战卦例（若命中） */
-  classicCase?: MeihuaCaseEntry;
-  /** 体用八卦万物类象（《梅花易数》伏羲先天类象） */
-  trigramImagery?: {
-    body?: TrigramWanwuDetail;
-    application?: TrigramWanwuDetail;
-  };
+  synthesis: MeihuaSynthesis;
+  assessments: MeihuaAssessments;
+  ichingCanon: MeihuaIChingCanon;
 }
 
 const HEXAGRAM_NAMES: Record<string, string> = {
@@ -187,8 +334,6 @@ const BRANCH_NUM_MAP: Record<string, number> = {
   午: 7, 未: 8, 申: 9, 酉: 10, 戌: 11, 亥: 12,
 };
 
-const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
-
 function getBeijingLunar(targetDate: Date = new Date()) {
   const bj = new Date(targetDate.getTime() + BEIJING_OFFSET_MS);
   const solar = Solar.fromYmdHms(
@@ -203,25 +348,214 @@ function getBeijingLunar(targetDate: Date = new Date()) {
 }
 
 /**
- * 梅花易数核心推演函数（对标传统农历时空 / 报数 / 随机 / 文字 / 指定卦）
+ * Parse a manually entered Beijing standard wall time (UTC+08:00) without host timezone rollover.
+ */
+export function parseMeihuaBeijingTime(input: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(input)) return null;
+  const wall = input.length === 16 ? input + ':00' : input;
+  if (wall < MEIHUA_TIME_MIN || wall > MEIHUA_TIME_MAX) return null;
+  const instant = new Date(wall + '+08:00');
+  if (!Number.isFinite(instant.getTime())) return null;
+  return new Date(instant.getTime() + BEIJING_OFFSET_MS).toISOString().slice(0, 19) === wall ? instant : null;
+}
+
+/**
+ * Format an instant as Beijing standard wall time (YYYY-MM-DDTHH:mm:ss).
+ */
+export function formatMeihuaBeijingTime(date: Date = new Date()): string {
+  const beijing = new Date(date.getTime() + BEIJING_OFFSET_MS);
+  return beijing.toISOString().slice(0, 19);
+}
+
+const STAGE_META: Record<
+  ComparisonStage,
+  {
+    labelZh: string;
+    labelEn: string;
+    roleZh: string;
+    roleEn: string;
+    targetNounZh: string;
+    targetNounEn: string;
+    source: MeihuaSourceRef;
+  }
+> = {
+  primary_use: {
+    labelZh: '体 vs 本卦用',
+    labelEn: 'Body vs. Primary Application',
+    roleZh: '体为己方主体，本卦用为当前所占之事与外部境遇。',
+    roleEn: 'Body represents the subject; Primary Application represents the matter at hand.',
+    targetNounZh: '用',
+    targetNounEn: 'Application',
+    source: MEIHUA_SOURCES['meihua.v2.tiyong']
+  },
+  mutual_upper: {
+    labelZh: '体 vs 互之上',
+    labelEn: 'Body vs. Upper Nuclear',
+    roleZh: '上互为互卦上部，按传统体用法与体卦比较。',
+    roleEn: 'The upper nuclear trigram is compared with Body in the traditional method.',
+    targetNounZh: '互',
+    targetNounEn: 'Upper Nuclear',
+    source: MEIHUA_SOURCES['meihua.v2.guaduan']
+  },
+  mutual_lower: {
+    labelZh: '体 vs 互之下',
+    labelEn: 'Body vs. Lower Nuclear',
+    roleZh: '下互为互卦下部，按传统体用法与体卦比较。',
+    roleEn: 'The lower nuclear trigram is compared with Body in the traditional method.',
+    targetNounZh: '互',
+    targetNounEn: 'Lower Nuclear',
+    source: MEIHUA_SOURCES['meihua.v2.guaduan']
+  },
+  transformed_use: {
+    labelZh: '体 vs 变之新用',
+    labelEn: 'Body vs. Transformed Application',
+    roleZh: '变卦为动爻之后的事态转归与后续回应。',
+    roleEn: 'Transformed Application represents the later response after the moving line shifts.',
+    targetNounZh: '变',
+    targetNounEn: 'Transformed Application',
+    source: MEIHUA_SOURCES['meihua.v2.guaduan']
+  }
+};
+
+function compareBodyToTarget(
+  body: TrigramInfo,
+  target: TrigramInfo,
+  stage: ComparisonStage
+): StageComparison {
+  const meta = STAGE_META[stage];
+  const bEl = body.element;
+  const tEl = target.element;
+  const bNameZh = `${body.nameZh}（${body.elementZh}）`;
+  const tNameZh = `${target.nameZh}（${target.elementZh}）`;
+  const bNameEn = `${body.nameEn || body.nameZh} [${body.element}]`;
+  const tNameEn = `${target.nameEn || target.nameZh} [${target.element}]`;
+
+  let direction: RelationDirection = 'same';
+  let directionLabelZh = stage === 'primary_use' ? '体用比和' : `体${meta.targetNounZh}比和`;
+  let directionLabelEn = `Body & ${meta.targetNounEn} in Concord (比和)`;
+  let polarity: 'supportive' | 'draining_or_pressured' = 'supportive';
+  let ruleTextZh = `体${bNameZh}与${meta.targetNounZh}${tNameZh}五行同属${body.elementZh}。《体用总诀》将同类称为比和。`;
+  let ruleTextEn = `Body ${bNameEn} and ${meta.targetNounEn} ${tNameEn} share element ${body.element}. Per Ti-Yong General Principles, concord (比和) indicates mutual alignment without element clash at this stage.`;
+
+  if (ELEMENT_GENERATION[tEl] === bEl) {
+    direction = 'target_generates_body';
+    directionLabelZh = `${meta.targetNounZh}生体`;
+    directionLabelEn = `${meta.targetNounEn} Generates Body (${meta.targetNounZh}生体)`;
+    polarity = 'supportive';
+    ruleTextZh = `${meta.targetNounZh}${tNameZh}生体${bNameZh}。按《体用总诀》，这是体卦受生。`;
+    ruleTextEn = `${meta.targetNounEn} ${tNameEn} generates Body ${bNameEn}. Per Ti-Yong General Principles & Supplementary Discourse, generation toward Body indicates supportive inflow at this stage.`;
+  } else if (ELEMENT_OVERCOMING[bEl] === tEl) {
+    direction = 'body_overcomes_target';
+    directionLabelZh = `体克${meta.targetNounZh}`;
+    directionLabelEn = `Body Overcomes ${meta.targetNounEn} (体克${meta.targetNounZh})`;
+    polarity = 'supportive';
+    ruleTextZh = `体${bNameZh}克${meta.targetNounZh}${tNameZh}。按《体用总诀》，这是体克对照卦。`;
+    ruleTextEn = `Body ${bNameEn} overcomes ${meta.targetNounEn} ${tNameEn}. Per Ti-Yong General Principles, this marks the direction of restraint from Body to the other trigram.`;
+  } else if (ELEMENT_GENERATION[bEl] === tEl) {
+    direction = 'body_generates_target';
+    directionLabelZh = `体生${meta.targetNounZh}`;
+    directionLabelEn = `Body Generates ${meta.targetNounEn} (体生${meta.targetNounZh})`;
+    polarity = 'draining_or_pressured';
+    ruleTextZh = `体${bNameZh}生${meta.targetNounZh}${tNameZh}。《体用总诀》将体卦生出称为泄气。`;
+    ruleTextEn = `Body ${bNameEn} generates ${meta.targetNounEn} ${tNameEn}. Per Ti-Yong General Principles, Body generating target indicates the traditional notion of Qi draining from Body at this stage.`;
+  } else if (ELEMENT_OVERCOMING[tEl] === bEl) {
+    direction = 'target_overcomes_body';
+    directionLabelZh = `${meta.targetNounZh}克体`;
+    directionLabelEn = `${meta.targetNounEn} Overcomes Body (${meta.targetNounZh}克体)`;
+    polarity = 'draining_or_pressured';
+    ruleTextZh = `${meta.targetNounZh}${tNameZh}克体${bNameZh}。据《体用总诀》及《卦断遗论》，此段见克制压迫；若互变再重见克体党类，压力更甚，若互变见生扶则可减缓。`;
+    ruleTextEn = `${meta.targetNounEn} ${tNameEn} overcomes Body ${bNameEn}. Per Ti-Yong General Principles & Supplementary Discourse, overcoming toward Body indicates resistance/pressure at this stage, which may be compounded or relieved by other stages.`;
+  }
+
+  return {
+    stage,
+    stageLabelZh: meta.labelZh,
+    stageLabelEn: meta.labelEn,
+    stageRoleZh: meta.roleZh,
+    stageRoleEn: meta.roleEn,
+    body,
+    target,
+    direction,
+    directionLabelZh,
+    directionLabelEn,
+    polarity,
+    ruleTextZh,
+    ruleTextEn,
+    source: meta.source
+  };
+}
+
+function buildSynthesis(comparisons: StageComparison[]): MeihuaSynthesis {
+  const [primaryUse, mutualUpper, mutualLower, transformedUse] = comparisons;
+  const hasMixedSignals = comparisons.some(comp => comp.polarity !== primaryUse.polarity);
+
+  const laterStagesZh = `互之上（${mutualUpper.directionLabelZh}）、互之下（${mutualLower.directionLabelZh}）、变之新用（${transformedUse.directionLabelZh}）`;
+  const laterStagesEn = `Upper Nuclear (${mutualUpper.directionLabelEn}), Lower Nuclear (${mutualLower.directionLabelEn}), and Transformed Application (${transformedUse.directionLabelEn})`;
+
+  const headlineZh = hasMixedSignals ? '本卦与互变需合看' : '本卦与互变的生克倾向一致';
+  const headlineEn = hasMixedSignals
+    ? 'Read the Primary, Nuclear and Transformed Relations Together'
+    : 'The Primary, Nuclear and Transformed Relations Align';
+  const summaryZh = `本卦用（${primaryUse.directionLabelZh}），${laterStagesZh}。${
+    hasMixedSignals ? '《卦断遗论》以互、变参与判断，表示初见的生克仍需互相参照。' : '按《体用总诀》，这些关系可合看，完整推断还须参照时令与其他条件。'
+  }`;
+  const summaryEn = `Primary Application (${primaryUse.directionLabelEn}), ${laterStagesEn}. ${
+    hasMixedSignals
+      ? 'Supplementary Discourse considers nuclear and transformed relations alongside the primary relation.'
+      : 'General Principles reads these relations together and also considers seasonal strength and other circumstances.'
+  }`;
+
+  return {
+    comparisons,
+    hasMixedSignals,
+    headlineZh,
+    headlineEn,
+    summaryZh,
+    summaryEn,
+    sources: [
+      MEIHUA_SOURCES['meihua.v1.mutual'],
+      MEIHUA_SOURCES['meihua.v2.tiyong'],
+      MEIHUA_SOURCES['meihua.v2.guaduan'],
+      MEIHUA_SOURCES['meihua.v2.zhanbu']
+    ]
+  };
+}
+
+/**
+ * 梅花易数核心推演函数（对标传统农历时空 / 报数 / 时分 / 随机 / 文字 / 指定卦）
  */
 export function divineMeihua(
   question: string,
   mode: MeihuaCastMode = "time",
   customNumbers?: [number, number, number] | [number, number],
-  options: MeihuaOptions = {}
+  optionsOrDate: MeihuaOptions | Date = {}
 ): MeihuaDivinationResult {
+  const options: MeihuaOptions = optionsOrDate instanceof Date ? { date: optionsOrDate } : optionsOrDate;
+  const targetDate = options.date ?? new Date();
+  if (!Number.isFinite(targetDate.getTime())) {
+    throw new RangeError('Invalid target date for Meihua casting.');
+  }
+  const beijing = new Date(targetDate.getTime() + BEIJING_OFFSET_MS);
+  const wallIso = beijing.toISOString().slice(0, 19);
+  if (mode === "time" && (wallIso < MEIHUA_TIME_MIN || wallIso > MEIHUA_TIME_MAX)) {
+    throw new RangeError('Target date outside supported Meihua range (1900-2100).');
+  }
+
   let numUpper = 1;
   let numLower = 1;
   let numMoving = 1;
-  const lunar = getBeijingLunar(options.date ?? new Date());
+  const lunar = getBeijingLunar(targetDate);
   const ec = lunar.getEightChar();
-  const yearZhi = lunar.getYearZhiExact();
-  const yearNum = BRANCH_NUM_MAP[yearZhi] ?? 1;
-  const lunarMonth = Math.abs(lunar.getMonth());
+  const yearBranchIndex = lunar.getYearZhiIndex(); // 0=子..11=亥 (农历正月初一换年)
+  const yearNum = yearBranchIndex + 1;
+  const yearZhi = BRANCHES[yearBranchIndex];
+  const rawLunarMonth = lunar.getMonth();
+  const isLeapMonth = rawLunarMonth < 0;
+  const lunarMonth = Math.abs(rawLunarMonth);
   const lunarDay = lunar.getDay();
-  const hourZhi = lunar.getTimeZhi();
-  const hourNum = BRANCH_NUM_MAP[hourZhi] ?? 1;
+  const hourBranchIndex = lunar.getTimeZhiIndex(); // 0=子..11=亥 (23:00-00:59 为子时)
+  const hourNum = hourBranchIndex + 1;
+  const hourZhi = BRANCHES[hourBranchIndex];
 
   const lunarTimeInfo: MeihuaDivinationResult["lunarTimeInfo"] = {
     yearZhi,
@@ -230,7 +564,7 @@ export function divineMeihua(
     lunarDay,
     hourZhi,
     hourNum,
-    lunarDateText: `${lunar.getYearInGanZhiExact()}年 ${lunar.getMonthInChinese()}月${lunar.getDayInChinese()} ${hourZhi}时`,
+    lunarDateText: `${lunar.getYearInGanZhi()}年 ${lunar.getMonthInChinese()}月${lunar.getDayInChinese()} ${hourZhi}时`,
   };
   const ganZhiInfo: MeihuaDivinationResult["ganZhiInfo"] = {
     year: ec.getYear(),
@@ -248,44 +582,92 @@ export function divineMeihua(
   };
 
   let randomYaoBits: (0 | 1)[] | undefined;
+  let basis: MeihuaCalculationBasis;
 
-  if (mode === "numbers" && customNumbers) {
-    const n1 = Math.max(1, Math.abs(Math.trunc(customNumbers[0])));
-    const n2 = Math.max(1, Math.abs(Math.trunc(customNumbers[1])));
-    const n3 = customNumbers[2] && customNumbers[2] > 0 ? Math.trunc(customNumbers[2]) : 0;
+  if (mode === "numbers") {
+    if (
+      !customNumbers ||
+      (customNumbers.length !== 2 && customNumbers.length !== 3) ||
+      customNumbers.some(n => !Number.isInteger(n) || n < 1)
+    ) {
+      throw new RangeError('Custom numbers must be positive integers.');
+    }
+    const n1 = customNumbers[0];
+    const n2 = customNumbers[1];
+    const n3 = customNumbers.length === 3 ? customNumbers[2] : 0;
     const extraHour = options.addHour ? hourNum : 0;
 
+    let upperRawMod: number;
+    let lowerRawMod: number;
+    let movingRawMod: number;
+
     if (n3 > 0 && options.threeNumMethod === 2) {
-      // 三数方法二：一数求上卦，二三数之和求下卦，一二三数之和(+时辰)求动爻
-      numUpper = (n1 % 8) || 8;
-      numLower = ((n2 + n3) % 8) || 8;
-      numMoving = ((n1 + n2 + n3 + extraHour) % 6) || 6;
+      upperRawMod = n1 % 8;
+      lowerRawMod = (n2 + n3) % 8;
+      movingRawMod = (n1 + n2 + n3 + extraHour) % 6;
     } else if (n3 > 0) {
-      // 三数方法一：一数上、二数下、三数(+时辰)动爻
-      numUpper = (n1 % 8) || 8;
-      numLower = (n2 % 8) || 8;
-      numMoving = ((n3 + extraHour) % 6) || 6;
+      upperRawMod = n1 % 8;
+      lowerRawMod = n2 % 8;
+      movingRawMod = (n3 + extraHour) % 6;
     } else {
-      // 两数：一数上、二数下，两数之和(+时辰)求动爻
-      numUpper = (n1 % 8) || 8;
-      numLower = (n2 % 8) || 8;
-      numMoving = ((n1 + n2 + extraHour) % 6) || 6;
+      upperRawMod = n1 % 8;
+      lowerRawMod = n2 % 8;
+      movingRawMod = (n1 + n2 + extraHour) % 6;
     }
+
+    numUpper = upperRawMod || 8;
+    numLower = lowerRawMod || 8;
+    numMoving = movingRawMod || 6;
+
+    basis = {
+      mode: 'numbers',
+      methodZh: n3 > 0
+        ? '站内数字直取规则（三正整数分别取上卦、下卦、动爻）'
+        : '两数起卦（一数上、二数下、两数之和取动爻）',
+      methodEn: n3 > 0
+        ? 'Site Three-Number Rule (direct positive integers for Upper, Lower, Moving Line)'
+        : 'Two-Number Casting (1st=Upper, 2nd=Lower, Sum=Moving Line)',
+      inputNumbers: n3 > 0 ? [n1, n2, n3] : [n1, n2],
+      remainders: {
+        upper: numUpper,
+        lower: numLower,
+        moving: numMoving,
+        upperRawMod,
+        lowerRawMod,
+        movingRawMod
+      },
+      conventionNoteZh: '本模式为站内数字起卦规则（分别对 8、8、6 取余，余 0 取 8 或 6）。',
+      conventionNoteEn: 'This mode uses numeric modulo rules (modulo 8, 8, 6 with 0 mapped to 8 or 6).'
+    };
   } else if (mode === "hour_minute") {
-    const bj = new Date((options.date ?? new Date()).getTime() + BEIJING_OFFSET_MS);
-    const hh = bj.getUTCHours();
-    const mm = bj.getUTCMinutes();
+    const hh = beijing.getUTCHours();
+    const mm = beijing.getUTCMinutes();
+    let upperRawMod: number;
+    let lowerRawMod: number;
+    let movingRawMod: number;
     if (options.hourMinuteMethod === 2) {
       const sH = Math.floor(hh / 10) + (hh % 10);
       const sM = Math.floor(mm / 10) + (mm % 10);
-      numUpper = (sH % 8) || 8;
-      numLower = (sM % 8) || 8;
-      numMoving = ((sH + sM) % 6) || 6;
+      upperRawMod = sH % 8;
+      lowerRawMod = sM % 8;
+      movingRawMod = (sH + sM) % 6;
     } else {
-      numUpper = (hh % 8) || 8;
-      numLower = (mm % 8) || 8;
-      numMoving = ((hh + mm) % 6) || 6;
+      upperRawMod = hh % 8;
+      lowerRawMod = mm % 8;
+      movingRawMod = (hh + mm) % 6;
     }
+    numUpper = upperRawMod || 8;
+    numLower = lowerRawMod || 8;
+    numMoving = movingRawMod || 6;
+    basis = {
+      mode: 'hour_minute',
+      methodZh: '时分起卦（北京时间 UTC+08:00）',
+      methodEn: 'Hour-Minute Casting (Beijing Time UTC+08:00)',
+      beijingTime: wallIso.replace('T', ' '),
+      remainders: { upper: numUpper, lower: numLower, moving: numMoving, upperRawMod, lowerRawMod, movingRawMod },
+      conventionNoteZh: '按北京时间时、分取余起卦，余 0 取 8（卦）或 6（爻）。',
+      conventionNoteEn: 'Casts trigrams and moving line from Beijing hour and minute remainders.'
+    };
   } else if (mode === "six_lines" && options.sixLines) {
     const ls = options.sixLines.lines;
     const lowerTri = trigramFromLines([ls[0], ls[1], ls[2]]);
@@ -293,14 +675,43 @@ export function divineMeihua(
     numUpper = upperTri.number;
     numLower = lowerTri.number;
     numMoving = ((Math.trunc(options.sixLines.movingLine) - 1 + 600) % 6) + 1;
+    basis = {
+      mode: 'six_lines',
+      methodZh: '自选六爻起卦',
+      methodEn: 'Self-Selected Six Lines',
+      remainders: {
+        upper: numUpper,
+        lower: numLower,
+        moving: numMoving,
+        upperRawMod: numUpper % 8,
+        lowerRawMod: numLower % 8,
+        movingRawMod: numMoving % 6
+      },
+      conventionNoteZh: '由自选六爻阴阳与动爻直接定卦。',
+      conventionNoteEn: 'Directly constructed from user-selected six lines and moving line.'
+    };
   } else if (mode === "random") {
-    // 生成长度为 6 的 0/1 列表（自下而上：初爻到上爻）
     randomYaoBits = Array.from({ length: 6 }, () => (Math.random() >= 0.5 ? 1 : 0)) as (0 | 1)[];
     const lowerTri = trigramFromLines([randomYaoBits[0] === 1, randomYaoBits[1] === 1, randomYaoBits[2] === 1]);
     const upperTri = trigramFromLines([randomYaoBits[3] === 1, randomYaoBits[4] === 1, randomYaoBits[5] === 1]);
     numUpper = upperTri.number;
     numLower = lowerTri.number;
     numMoving = Math.floor(Math.random() * 6) + 1;
+    basis = {
+      mode: 'random',
+      methodZh: '随机起卦',
+      methodEn: 'Random Casting',
+      remainders: {
+        upper: numUpper,
+        lower: numLower,
+        moving: numMoving,
+        upperRawMod: numUpper % 8,
+        lowerRawMod: numLower % 8,
+        movingRawMod: numMoving % 6
+      },
+      conventionNoteZh: '随机生成六爻阴阳与动爻。',
+      conventionNoteEn: 'Randomly generated six lines and moving line.'
+    };
   } else if (mode === "text") {
     const raw = (options.text || question || "梅花").replace(/\s+/g, "");
     const chars = Array.from(raw.length > 0 ? raw : "梅花");
@@ -311,21 +722,91 @@ export function divineMeihua(
       arr.reduce((acc, ch) => acc + ((ch.codePointAt(0) ?? 1) % 64 || 1), 0);
     const sumL = charWeight(left);
     const sumR = charWeight(right.length > 0 ? right : left);
-    numUpper = (sumL % 8) || 8;
-    numLower = (sumR % 8) || 8;
-    numMoving = ((sumL + sumR) % 6) || 6;
+    const upperRawMod = sumL % 8;
+    const lowerRawMod = sumR % 8;
+    const movingRawMod = (sumL + sumR) % 6;
+    numUpper = upperRawMod || 8;
+    numLower = lowerRawMod || 8;
+    numMoving = movingRawMod || 6;
+    basis = {
+      mode: 'text',
+      methodZh: '文字分半取数起卦',
+      methodEn: 'Text Character Split Casting',
+      sumUpper: sumL,
+      sumLower: sumR,
+      remainders: { upper: numUpper, lower: numLower, moving: numMoving, upperRawMod, lowerRawMod, movingRawMod },
+      conventionNoteZh: '将输入文字分为前后两段计算码点权重，分别对 8、8、6 取余。',
+      conventionNoteEn: 'Splits input text into two halves to derive Upper, Lower, and Moving Line.'
+    };
   } else if (mode === "hexagram" && options.hexagram) {
     numUpper = ((Math.trunc(options.hexagram.upper) - 1 + 800) % 8) + 1;
     numLower = ((Math.trunc(options.hexagram.lower) - 1 + 800) % 8) + 1;
     numMoving = ((Math.trunc(options.hexagram.movingLine) - 1 + 600) % 6) + 1;
+    basis = {
+      mode: 'hexagram',
+      methodZh: '指定上下卦与动爻',
+      methodEn: 'Direct Hexagram Specification',
+      remainders: {
+        upper: numUpper,
+        lower: numLower,
+        moving: numMoving,
+        upperRawMod: numUpper % 8,
+        lowerRawMod: numLower % 8,
+        movingRawMod: numMoving % 6
+      },
+      conventionNoteZh: '直接指定本卦上下经卦与动爻位置。',
+      conventionNoteEn: 'Directly specified upper trigram, lower trigram, and moving line.'
+    };
   } else {
-    // 传统梅花农历时间起卦：(年支 + 农历月 + 农历日) % 8 为上卦，加时支 % 8 为下卦，总数 % 6 为动爻
-    const sumA = yearNum + lunarMonth + lunarDay;
-    const sumB = sumA + hourNum;
+    // 固定使用北京时间 (UTC+08:00) 口径，脱离宿主设备时区；遵循《梅花易数》卷一「年月日時起例」
+    const yearBranchNum = yearNum;
+    const yearBranch = yearZhi;
+    const yearGanZhi = lunar.getYearInGanZhi();
+    const lunarMonthZh = lunar.getMonthInChinese() + '月';
+    const lunarDayZh = lunar.getDayInChinese();
+    const hourBranchNum = hourNum;
+    const hourBranch = hourZhi;
 
-    numUpper = (sumA % 8) || 8;
-    numLower = (sumB % 8) || 8;
-    numMoving = (sumB % 6) || 6;
+    const sumUpper = yearBranchNum + lunarMonth + lunarDay;
+    const sumLower = sumUpper + hourBranchNum;
+    const upperRawMod = sumUpper % 8;
+    const lowerRawMod = sumLower % 8;
+    const movingRawMod = sumLower % 6;
+
+    numUpper = upperRawMod || 8;
+    numLower = lowerRawMod || 8;
+    numMoving = movingRawMod || 6;
+
+    basis = {
+      mode: 'time',
+      methodZh: '《梅花易数》卷一「年月日时起例」（北京时间 UTC+08:00）',
+      methodEn: 'Meihua Yishu Vol. 1 Time Method (Beijing Time UTC+08:00)',
+      beijingTime: wallIso.replace('T', ' '),
+      lunarYearGanZhi: yearGanZhi,
+      yearBranch,
+      yearBranchEn: BRANCHES_EN[yearBranch] || yearBranch,
+      yearBranchNum,
+      lunarMonth,
+      lunarMonthZh,
+      isLeapMonth,
+      lunarDay,
+      lunarDayZh,
+      hourBranch,
+      hourBranchEn: BRANCHES_EN[hourBranch] || hourBranch,
+      hourBranchNum,
+      sumUpper,
+      sumLower,
+      remainders: {
+        upper: numUpper,
+        lower: numLower,
+        moving: numMoving,
+        upperRawMod,
+        lowerRawMod,
+        movingRawMod
+      },
+      conventionNoteZh: '口径：固定北京时间（UTC+08:00）；年支按农历正月初一换年（子1至亥12），月日取农历实数（闰月按本月数计），23:00–00:59 作子时（1）且归当日，余 0 取 8（卦）或 6（爻）。',
+      conventionNoteEn: 'Convention: fixed Beijing time (UTC+08:00); year branch follows the lunar new year (Zi=1 to Hai=12), month/day use lunar numbers (leap month uses its base month number), 23:00–00:59 is Zi hour (1) on the same day, remainder 0 resolves to 8 (trigram) or 6 (line).'
+    };
   }
 
   const upperIndex = ((numUpper - 1) % 8) + 1;
@@ -344,11 +825,6 @@ export function divineMeihua(
   const bodyTri = isMovingInLower ? upperTri : lowerTri;
   const useTri = isMovingInLower ? lowerTri : upperTri;
 
-  // 互卦：二三四爻为下互，三四五爻为上互
-  const mutualLower = trigramFromLines([allLines[1], allLines[2], allLines[3]]);
-  const mutualUpper = trigramFromLines([allLines[2], allLines[3], allLines[4]]);
-  const mutualName = HEXAGRAM_NAMES[`${mutualUpper.number}_${mutualLower.number}`] || "互卦成形";
-
   // 变卦：动爻阴阳翻转
   const changedLines = [...allLines];
   changedLines[movingLine - 1] = !changedLines[movingLine - 1];
@@ -358,102 +834,70 @@ export function divineMeihua(
   const changedName = HEXAGRAM_NAMES[`${changedUpper.number}_${changedLower.number}`] || "变卦显化";
   const changedUseTri = isMovingInLower ? changedLower : changedUpper;
 
-  // 五行体用生克分析
-  const bEl = bodyTri.element;
-  const uEl = useTri.element;
+  // 《梅花易数》卷一〈互卦起例〉：乾坤取变卦之互，其余取本卦之互。
+  const mutualUsesTransformed = upperIndex === lowerIndex && (upperIndex === 1 || upperIndex === 8);
+  const mutualLines = mutualUsesTransformed ? changedLines : allLines;
+  const mutualLower = trigramFromLines([mutualLines[1], mutualLines[2], mutualLines[3]]);
+  const mutualUpper = trigramFromLines([mutualLines[2], mutualLines[3], mutualLines[4]]);
+  const mutualName = HEXAGRAM_NAMES[`${mutualUpper.number}_${mutualLower.number}`];
 
-  let relationType: "use_generates_body" | "body_overcomes_use" | "same" | "body_generates_use" | "use_overcomes_body" = "same";
-  let levelZh: "大吉" | "中吉" | "平顺" | "耗神" | "遇阻" = "平顺";
-  let levelEn = "Peaceful & Harmonious";
-  let headlineZh = "体用比和 · 和合共赢";
-  let headlineEn = "Body & Application in Concord · Mutual Harmony";
-  let analysisZh = `体卦【${bodyTri.nameZh}】与用卦【${useTri.nameZh}】同属【${bodyTri.elementZh}】，双方气场同频，利于合作商议，无外界克制。`;
-  let analysisEn = `Body [${bodyTri.nameEn || bodyTri.nameZh}] and Application [${useTri.nameEn || useTri.nameZh}] share element ${bodyTri.element}. Energetic frequency aligns with zero external clash.`;
-  let verdict = "事态平稳顺畅，顺理成章推进即可。";
-  let verdictEn = "Conditions are smooth and balanced. Proceed steadily according to original plans.";
-  let suitable = ["商议协作", "按部就班推进既定方案", "稳健决策"];
-  let suitableEn = ["Consultative collaboration", "Step-by-step rollout", "Prudent agreements"];
-  let unsuitable = ["盲目激进拓展", "与合伙人内耗互疑"];
-  let unsuitableEn = ["Aggressive over-expansion", "Unnecessary internal friction"];
-  let tacticalAdvice = "保持沉着公允，尊重共识原则。此卦利于合作共赢，切莫贪功冒进。";
-  let tacticalAdviceEn = "Remain composed and fair, adhering to consensus. This reading favors partnership harmony; avoid rash haste.";
+  const comparisons: StageComparison[] = [
+    compareBodyToTarget(bodyTri, useTri, 'primary_use'),
+    compareBodyToTarget(bodyTri, mutualUpper, 'mutual_upper'),
+    compareBodyToTarget(bodyTri, mutualLower, 'mutual_lower'),
+    compareBodyToTarget(bodyTri, changedUseTri, 'transformed_use')
+  ];
+  const synthesis = buildSynthesis(comparisons);
 
-  if (ELEMENT_GENERATION[uEl] === bEl) {
-    relationType = "use_generates_body";
-    levelZh = "大吉";
-    levelEn = "Great Auspiciousness";
-    headlineZh = "用生体卦 · 顺水推舟";
-    headlineEn = "Application Generates Body · Natural Flow";
-    analysisZh = `用卦【${useTri.nameZh}（${useTri.elementZh}）】生助体卦【${bodyTri.nameZh}（${bodyTri.elementZh}）】。外部环境与合作方主动助力，水到渠成！`;
-    analysisEn = `Application [${useTri.nameEn || useTri.nameZh}] actively generates Body [${bodyTri.nameEn || bodyTri.nameZh}]. External environment and allies lend powerful tailwinds.`;
-    verdict = "大吉大利！所问之事逢外界贵人或时势生助，宜大胆决断。";
-    verdictEn = "Exceptional fortune! Your undertaking enjoys natural sponsor support; execute boldly.";
-    suitable = ["主动出击", "提交重要申请/签约", "推动核心谈判", "开启新项目"];
-    suitableEn = ["Take initiative", "Submit key contracts & filings", "Lead core negotiations", "Launch strategic initiatives"];
-    unsuitable = ["优柔寡断错失窗口期", "过分谦退推卸责任"];
-    unsuitableEn = ["Hesitating and missing the window", "Excessive modesty that delays action"];
-    tacticalAdvice = "乘势而上，迅速敲定关键条款，借外力成就自身目标。";
-    tacticalAdviceEn = "Ride the momentum; finalize critical terms promptly and leverage external support.";
-  } else if (ELEMENT_OVERCOMING[bEl] === uEl) {
-    relationType = "body_overcomes_use";
-    levelZh = "中吉";
-    levelEn = "Favorable Progress";
-    headlineZh = "体克用卦 · 劳而有成";
-    headlineEn = "Body Overcomes Application · Disciplined Mastery";
-    analysisZh = `体卦【${bodyTri.nameZh}（${bodyTri.elementZh}）】克制用卦【${useTri.nameZh}（${useTri.elementZh}）】。主导权在我方手中，需付出一份努力方克全功。`;
-    analysisEn = `Body [${bodyTri.nameEn || bodyTri.nameZh}] overcomes Application [${useTri.nameEn || useTri.nameZh}]. Initiative rests firmly in your hands; diligent effort ensures achievement.`;
-    verdict = "中吉。事情掌握在你手中，虽然前期需多费心血调和，终能得偿所愿。";
-    verdictEn = "Favorable. You hold the steering wheel; though initial coordination requires work, target will be met.";
-    suitable = ["攻坚克难", "主动确立规矩", "严格把控验收标准", "强化执行落地"];
-    suitableEn = ["Overcome technical bottlenecks", "Set firm protocols", "Enforce strict quality criteria", "Drive execution"];
-    unsuitable = ["躺平被动等待", "轻易向不合理要求妥协"];
-    unsuitableEn = ["Passive procrastination", "Compromising on vital standards"];
-    tacticalAdvice = "保持清晰底线，事必躬亲抓牢关键环节。";
-    tacticalAdviceEn = "Hold clear boundaries; personally safeguard mission-critical milestones.";
-  } else if (ELEMENT_GENERATION[bEl] === uEl) {
-    relationType = "body_generates_use";
-    levelZh = "耗神";
-    levelEn = "Resource Drainage";
-    headlineZh = "体生用卦 · 泄气多耗";
-    headlineEn = "Body Generates Application · Energy Drainage";
-    analysisZh = `体卦【${bodyTri.nameZh}（${bodyTri.elementZh}）】生泄用卦【${useTri.nameZh}（${useTri.elementZh}）】。付出远大于回馈，需谨防精力或资金被动消耗。`;
-    analysisEn = `Body [${bodyTri.nameEn || bodyTri.nameZh}] pours energy into Application [${useTri.nameEn || useTri.nameZh}]. Output outpaces yield; conserve reserves carefully.`;
-    verdict = "耗神劳心。当下推进此事成本偏高、周期较长，不宜孤注一掷。";
-    verdictEn = "Energy-draining. Advancing now involves high overhead and extended duration; avoid speculative all-in moves.";
-    suitable = ["设好止损线", "复盘精简流程", "休养生息蓄力"];
-    suitableEn = ["Establish strict stop-loss caps", "Streamline overhead", "Rest and consolidate strength"];
-    unsuitable = ["无底线追加投入", "大包大揽替人兜底"];
-    unsuitableEn = ["Unbounded capital injections", "Over-promising and underwriting external debts"];
-    tacticalAdvice = "适当收缩防线，只做核心最小可行性尝试，避免战线拉得太长。";
-    tacticalAdviceEn = "Consolidate defensive lines; limit testing to lightweight MVPs and avoid overextending.";
-  } else if (ELEMENT_OVERCOMING[uEl] === bEl) {
-    relationType = "use_overcomes_body";
-    levelZh = "遇阻";
-    levelEn = "Obstacle & Prudence";
-    headlineZh = "用克体卦 · 逆风需守";
-    headlineEn = "Application Overcomes Body · Strategic Defense";
-    analysisZh = `用卦【${useTri.nameZh}（${useTri.elementZh}）】克制体卦【${bodyTri.nameZh}（${bodyTri.elementZh}）】。外部环境或对方带来较强压制阻力，不宜硬碰。`;
-    analysisEn = `Application [${useTri.nameEn || useTri.nameZh}] clashes with Body [${bodyTri.nameEn || bodyTri.nameZh}]. External headwinds are pronounced; direct confrontation is inadvisable.`;
-    verdict = "需谨慎避险。当下阻力较强，宜避其锋芒、以守为攻。";
-    verdictEn = "Exercise prudent caution. Friction is notable; sidestep direct conflict and defend core foundations.";
-    suitable = ["静观其变", "补全漏洞资质", "咨询资深智囊", "推迟重大拍板"];
-    suitableEn = ["Observe developments quietly", "Audit structural vulnerabilities", "Seek expert advisors", "Defer major signatures"];
-    unsuitable = ["情绪化正面交锋", "仓促签订重大法律/金钱协议"];
-    unsuitableEn = ["Emotional confrontations", "Rushing irreversible legal or financial covenants"];
-    tacticalAdvice = "遇克当求通关，暂勿急于求成。静待时移世易，修整内在实力。";
-    tacticalAdviceEn = "Find mediation rather than force. Cultivate internal fortitude until cosmic timing realigns.";
-  }
+  const assessments: MeihuaAssessments = {
+    seasonal: {
+      status: 'not_assessed',
+      hasDateContext: mode === 'time',
+      labelZh: '时令旺衰：未评估',
+      labelEn: 'Seasonal Qi Strength: Not Assessed',
+      reasonZh:
+        mode === 'numbers'
+          ? '数字起卦未提供日期与节气时令，无法判定体用八卦之四时旺衰，已按未评估标明。'
+          : '已记录起卦时间（北京时间 / 农历月日），但本工具尚未内置经核验的节气四时旺衰映射，请另行核对春木、夏火、秋金、冬水及四季土旺衰。',
+      reasonEn:
+        mode === 'numbers'
+          ? 'Numerical entry has no date or seasonal context; seasonal Qi strength is explicitly not assessed.'
+          : 'Cast time is recorded, but a verified solar-term seasonal Qi mapping is not yet implemented here; seasonal strength is not assessed.'
+    },
+    externalOmens: {
+      status: 'not_assessed',
+      labelZh: '外应（三要十应）：未评估',
+      labelEn: 'External Omens (Three Essentials & Ten Responses): Not Assessed',
+      reasonZh: '未采集占时现场声色物象与具体人事背景，三要十应未纳入本推演。',
+      reasonEn: 'On-site sensory omens and situational context are not captured in this tool and are not assessed.'
+    }
+  };
 
-  // 查文王 64 卦序号与匹配梅花历史经典卦案
+  // 按自下而上的二进制爻线查文王六十四卦。
   const primaryBinary = allLines.map(b => (b ? '1' : '0')).join('');
   const primaryEntry = lookupEntryByBinary(primaryBinary);
+  const mutualBinary = [...mutualLower.lines, ...mutualUpper.lines].map(b => (b ? '1' : '0')).join('');
+  const mutualEntry = lookupEntryByBinary(mutualBinary);
   const changedBinary = changedLines.map(b => (b ? '1' : '0')).join('');
   const changedEntry = lookupEntryByBinary(changedBinary);
 
-  const classicCase = findMatchingMeihuaCase(primaryEntry.number, changedEntry.number);
-  const trigramImagery = {
-    body: getTrigramImagery(bodyTri.nameZh),
-    application: getTrigramImagery(useTri.nameZh)
+  const ichingCanon: MeihuaIChingCanon = {
+    primary: {
+      number: primaryEntry.number,
+      nameZh: primaryEntry.nameZh,
+      nameEn: primaryEntry.nameEn,
+      judgmentZh: primaryEntry.judgmentZh,
+      imageZh: primaryEntry.imageZh
+    },
+    transformed: {
+      number: changedEntry.number,
+      nameZh: changedEntry.nameZh,
+      nameEn: changedEntry.nameEn,
+      judgmentZh: changedEntry.judgmentZh,
+      imageZh: changedEntry.imageZh
+    },
+    movingLineNumber: movingLine,
+    movingLineText: LINE_TEXTS[primaryEntry.number]?.[movingLine] ?? null
   };
 
   // 错卦（[参I]：六爻阴阳全反）与 综卦（[参II]：六爻倒置）
@@ -488,64 +932,54 @@ export function divineMeihua(
       fullNameEn: `${zongUpper.nameEn || zongUpper.nameZh} over ${zongLower.nameEn || zongLower.nameZh}`,
       lines: zongLines,
     },
+    basis,
     primaryHexagram: {
       upper: upperTri,
       lower: lowerTri,
       fullNameZh: primaryName,
-      fullNameEn: `${upperTri.nameEn || upperTri.nameZh} over ${lowerTri.nameEn || lowerTri.nameZh}`,
-      symbol: `䷀`,
+      fullNameEn: `${primaryEntry.nameEn} (${upperTri.natureEn || upperTri.nameEn} over ${lowerTri.natureEn || lowerTri.nameEn})`,
+      symbol: hexagramSymbol(primaryEntry.number),
       lines: allLines
     },
     movingLine,
     bodyTrigram: {
       trigram: bodyTri,
       position: isMovingInLower ? "upper" : "lower",
-      role: "体卦 (我方/所占之事)"
+      role: "体卦 (我方/所占之事)",
+      roleEn: "Body (Self / Subject)"
     },
     applicationTrigram: {
       trigram: useTri,
       position: isMovingInLower ? "lower" : "upper",
-      role: "用卦 (事态/对方境遇)"
+      role: "用卦 (事态/对方境遇)",
+      roleEn: "Application (Situation / Object)"
     },
     mutualHexagram: {
+      basis: mutualUsesTransformed ? 'transformed' : 'primary',
       upper: mutualUpper,
       lower: mutualLower,
       fullNameZh: mutualName,
-      fullNameEn: `${mutualUpper.nameEn || mutualUpper.nameZh} over ${mutualLower.nameEn || mutualLower.nameZh}`,
-      summaryZh: `互卦见【${mutualName}】，反映事态中间阶段的暗流隐动与转折关口。`,
-      summaryEn: `Nuclear hexagram reveals underlying dynamics and transitional nuances of the development stage.`
+      fullNameEn: `${mutualEntry.nameEn} (${mutualUpper.natureEn || mutualUpper.nameEn} over ${mutualLower.natureEn || mutualLower.nameEn})`,
+      symbol: hexagramSymbol(mutualEntry.number),
+      summaryZh: mutualUsesTransformed
+        ? '乾、坤按卷一〈互卦起例〉从变卦取互。下互取二至四爻，上互取三至五爻。'
+        : '下互取本卦二至四爻，上互取本卦三至五爻。传统体用法以互卦对照中段。',
+      summaryEn: mutualUsesTransformed
+        ? 'For Qian and Kun, Vol. 1 takes the nuclear trigrams from the transformed hexagram: lines 2–4 below and 3–5 above.'
+        : 'The lower nuclear trigram uses original lines 2–4 and the upper uses lines 3–5. The traditional method compares them with Body for the intermediate stage.'
     },
     transformedHexagram: {
       upper: changedUpper,
       lower: changedLower,
       fullNameZh: changedName,
-      fullNameEn: `${changedUpper.nameEn || changedUpper.nameZh} over ${changedLower.nameEn || changedLower.nameZh}`,
+      fullNameEn: `${changedEntry.nameEn} (${changedUpper.natureEn || changedUpper.nameEn} over ${changedLower.natureEn || changedLower.nameEn})`,
+      symbol: hexagramSymbol(changedEntry.number),
       changedApplication: changedUseTri,
-      summaryZh: `动爻引动显化为变卦【${changedName}】，预示后续最终归宿与定局气象。`,
-      summaryEn: `The moving line triggers evolution into the transformed hexagram, indicating the final resolution.`
+      summaryZh: `动爻引动显化为变卦【${changedName}】，反映动后新用与后续回应。`,
+      summaryEn: `The moving line shifts the application trigram into the transformed hexagram, representing the later response.`
     },
-    wuxingRelation: {
-      type: relationType,
-      levelZh,
-      levelEn,
-      headlineZh,
-      headlineEn,
-      analysisZh,
-      analysisEn
-    },
-    decisionActionZh: {
-      verdict,
-      suitable,
-      unsuitable,
-      tacticalAdvice
-    },
-    decisionActionEn: {
-      verdict: verdictEn,
-      suitable: suitableEn,
-      unsuitable: unsuitableEn,
-      tacticalAdvice: tacticalAdviceEn
-    },
-    classicCase,
-    trigramImagery
+    synthesis,
+    assessments,
+    ichingCanon
   };
 }

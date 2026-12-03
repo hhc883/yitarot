@@ -28,13 +28,13 @@ export async function generateMetadata({
     lang,
     routePath: '/yes-no',
     title: isEn
-      ? 'Yes or No Tarot - Single Card Quick Decision Oracle'
+      ? 'Yes or No Tarot - Free Single-Card Reading'
       : '是／否塔罗｜单张牌快速决断与倾向指引',
     description: isEn
-      ? 'Draw one Rider-Waite card for a clear Yes, No, or Neutral tendency on pressing questions, along with the hidden variable behind the outcome.'
+      ? 'Draw a free single Rider-Waite tarot card for yes/no questions, with upright or reversed card meaning and historical source basis.'
       : '心中拿不定主意？抽取一张韦特塔罗牌，快速获得「是 / 否 / 中性」的清晰倾向判断与关键变量提示。',
     keywords: isEn
-      ? ['Yes or No tarot', 'Quick tarot answer', 'Single card decision tarot']
+      ? ['Yes or No tarot', 'Free yes no tarot', 'Single card tarot', 'Quick tarot answer']
       : ['是否塔罗', 'Yes No 塔罗', '单张塔罗决断', '在线塔罗测试']
   });
 }
@@ -79,8 +79,8 @@ export default async function YesNoPage({
         </h1>
         <p className="mt-3 text-base leading-relaxed text-neutral-600">
           {isEn
-            ? 'Draw one card to reflect on a question with two possible answers.'
-            : '抽一张牌，从另一个角度思考一个可以用「是」或「否」回答的问题。'}
+            ? 'Draw one free tarot card for a yes/no question to review its upright or reversed meaning and historical source basis—meant for perspective rather than a fixed verdict.'
+            : '免费抽取一张塔罗牌，结合正逆位牌义与历史典籍依据，从另一角度审视可以用「是」或「否」提出的问题。'}
         </p>
       </div>
       <Suspense

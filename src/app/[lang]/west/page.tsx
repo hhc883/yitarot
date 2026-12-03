@@ -3,8 +3,11 @@ import Link from 'next/link';
 import Image from 'next/image';
 import type { Metadata } from 'next';
 import { CONTAINER } from '@/components/site/constants';
+import { FeatureCard } from '@/components/site/FeatureCard';
+import { ToolCardGridMotion } from '@/components/site/ToolCardGridMotion';
+import { ToolIcon } from '@/components/site/ToolIcon';
 import { JsonLd } from '@/components/seo/JsonLd';
-import { getSiteUrl } from '@/lib/seo/site-url';
+import { buildLocalizedMetadata, SITE_URL } from '@/lib/seo/metadata';
 
 export const instant = false;
 
@@ -18,36 +21,22 @@ export async function generateMetadata({
   params: Promise<{ lang: string }>;
 }): Promise<Metadata> {
   const { lang: rawLang } = await params;
-  const isEn = rawLang === 'en';
-  const siteUrl = getSiteUrl();
-  const currentLang = isEn ? 'en' : 'zh';
+  const lang = rawLang === 'en' ? 'en' : 'zh';
+  const isEn = lang === 'en';
 
-  return {
-    title: isEn ? 'Western Tarot Sanctuary - Free Draw, Spreads & Card Meanings' : '塔罗专厅｜自由抽牌·牌阵占卜·78张牌义',
+  return buildLocalizedMetadata({
+    lang,
+    routePath: '/west',
+    title: isEn
+      ? 'Tarot Sanctuary - Free Card Tools & AI Tarot Reading'
+      : '塔罗专厅｜自由抽牌·牌阵占卜·78张牌义',
     description: isEn
-      ? 'Western tarot sanctuary: 78 Rider-Waite card interpretations, free single and multi-card draws, Celtic Cross spread, love tarot, and daily fortunes.'
+      ? 'Start with free online tarot tools—random card draw, daily card, yes or no, and love spread—or sign in for a personalized AI tarot reading.'
       : 'YiTatro 塔罗专厅：78 张经典韦特塔罗牌义库、自由选牌、牌阵占卜、爱情塔罗、是否决断与每日一牌。',
     keywords: isEn
-      ? ['Tarot reading', 'Free tarot draw', '78 tarot card meanings', 'Rider-Waite deck', 'Celtic Cross spread', 'Love tarot', 'Daily tarot', 'YiTatro Tarot']
-      : ['塔罗专厅', '自由抽牌', '78张牌义库', '经典韦特塔罗', '牌阵占卜', '爱情塔罗', '是否占卜', 'YiTatro 塔罗'],
-    alternates: {
-      canonical: `${siteUrl}/${currentLang}/west`,
-      languages: {
-        zh: `${siteUrl}/zh/west`,
-        en: `${siteUrl}/en/west`,
-        'x-default': `${siteUrl}/zh/west`
-      }
-    },
-    openGraph: {
-      type: 'website',
-      locale: isEn ? 'en_US' : 'zh_CN',
-      url: `${siteUrl}/${currentLang}/west`,
-      title: isEn ? 'Tarot Sanctuary | YiTatro' : '塔罗专厅｜经典韦特塔罗 | YiTatro',
-      description: isEn
-        ? 'Deep archetypal psychology and intuitive tarot guidance.'
-        : '深度心理学与直觉塔罗指引，静心照见内心真实答案。'
-    }
-  };
+      ? ['Free tarot reading', 'Random tarot card', 'AI tarot reading', '78 tarot card meanings', 'Rider-Waite deck', 'Love tarot', 'Yes or no tarot', 'YiTatro Tarot']
+      : ['塔罗专厅', '自由抽牌', '78张牌义库', '经典韦特塔罗', '牌阵占卜', '爱情塔罗', '是否占卜', 'YiTatro 塔罗']
+  });
 }
 
 /**
@@ -67,79 +56,87 @@ export default async function WestLandingPage({ params }: { params: Promise<{ la
   const tools = [
     {
       href: `/${lang}/draw`,
-      titleEn: 'Free Tarot Draw',
+      icon: <ToolIcon name="west-draw" />,
+      titleEn: 'Random Tarot Card Generator',
       titleZh: '自由抽牌',
-      descEn: 'Draw 1 to 6 cards freely from the 78-card deck for immediate reflection and focus.',
-      descZh: '从 78 张经典牌堆中自由选牌，可选 1–6 张，沉淀当下思绪，获得清澈明晰的直观启示。',
-      actionEn: 'Draw cards',
+      descEn: 'Free online tarot deck draw (1–6 cards) with upright and reversed meanings.',
+      descZh: '随手抽牌，理一理眼下最在意的事。',
+      actionEn: 'Draw cards free',
       actionZh: '开始抽牌'
     },
     {
       href: `/${lang}/reading`,
+      icon: <ToolIcon name="west-reading" />,
       titleEn: 'AI Tarot Reading',
       titleZh: 'AI 塔罗深度占卜',
-      descEn: 'Personalized readings based on classic Rider-Waite symbolism and structured inquiries.',
-      descZh: '带着具体问题进入占卜，结合经典象征体系与潜意识原型进行深度推演。',
-      actionEn: 'Start reading',
+      descEn: 'Personalized AI spread analysis for your specific question (free with sign-in).',
+      descZh: '输入一个具体问题，获取针对它的塔罗解读。',
+      actionEn: 'Start AI reading',
       actionZh: '进入占卜'
     },
     {
       href: `/${lang}/fortune/daily`,
-      titleEn: 'Daily Card',
+      icon: <ToolIcon name="west-daily" />,
+      titleEn: 'Daily Tarot Card',
       titleZh: '每日一牌 · 晨间神谕',
-      descEn: 'Draw a single card each morning for guidance, clarity, and daily mindfulness.',
-      descZh: '每日晨起抽取一张心境指引牌，感知今日能量原型与行动觉察。',
-      actionEn: 'See today',
+      descEn: 'Reveal today’s free daily tarot card, key meaning, and a mindful reflection prompt.',
+      descZh: '抽一张牌，想想今天值得关注什么。',
+      actionEn: 'See today’s card',
       actionZh: '抽取今日'
     },
     {
       href: `/${lang}/spreads`,
+      icon: <ToolIcon name="west-spreads" />,
       titleEn: 'Spread Library',
       titleZh: '经典牌阵专区',
-      descEn: 'Three-Card Spread, Celtic Cross, Two-Choice, and specialized relationship layouts.',
-      descZh: '圣三角、凯尔特十字、二选一与关系融通等经典几何牌阵研习与排布。',
+      descEn: 'Choose a spread for a relationship question, a tough decision, or another concern.',
+      descZh: '按感情、两难选择等问题挑选合适的牌阵。',
       actionEn: 'Browse spreads',
       actionZh: '查看牌阵'
     },
     {
       href: `/${lang}/cards`,
+      icon: <ToolIcon name="west-cards" />,
       titleEn: '78 Card Meanings',
       titleZh: '78 牌义大全',
-      descEn: 'Comprehensive guide to 22 Major Arcana and 56 Minor Arcana in upright and reversed positions.',
-      descZh: '涵盖 22 张大阿卡纳与 56 张小阿卡纳正逆位详尽象征、意象与现实映射。',
+      descEn: 'Look up what a tarot card means upright or reversed.',
+      descZh: '查一张塔罗牌正位和逆位时的含义。',
       actionEn: 'Explore meanings',
       actionZh: '查阅牌义'
     },
     {
       href: `/${lang}/yes-no`,
-      titleEn: 'Yes / No Tarot',
+      icon: <ToolIcon name="west-yes-no" />,
+      titleEn: 'Yes or No Tarot',
       titleZh: '是否塔罗 · 快速决断',
-      descEn: 'Single-card oracle providing a clear directional tendency for pressing questions.',
-      descZh: '单张神谕直截了当，为心中摇摆不定的选择提供清晰的决断倾向。',
+      descEn: 'Free single-card reflection for a focused Yes, No, or Maybe question.',
+      descZh: '问一个能用「是」或「否」回答的问题。',
       actionEn: 'Ask yes or no',
       actionZh: '即刻决断'
     },
     {
       href: `/${lang}/love`,
-      titleEn: 'Love & Relationship Tarot',
+      icon: <ToolIcon name="west-love" />,
+      titleEn: 'Free Love Tarot Reading',
       titleZh: '爱情与关系塔罗',
-      descEn: 'Three-dimensional mirror of emotional ties, hidden friction, and mutual growth.',
-      descZh: '深入探寻双方心意连结、潜在阻碍与关系融通之路，映照真实渴望。',
-      actionEn: 'Explore love',
+      descEn: 'Free 3-card relationship spread to reflect on your perspective and next step.',
+      descZh: '梳理两个人的相处状态，想清下一步怎么走。',
+      actionEn: 'Explore love spread',
       actionZh: '测算关系'
     },
     {
       href: `/${lang}/fortune/weekly`,
+      icon: <ToolIcon name="west-weekly" />,
       titleEn: 'Weekly Tarot',
       titleZh: '每周塔罗',
-      descEn: 'Draw five cards to reflect on the week ahead: its theme, work, relationships, finances, and your next step.',
-      descZh: '用五张牌梳理未来一周的整体主题、工作、关系、财务和行动方向。',
+      descEn: 'Reflect on what to prioritize in work, relationships, and spending this week.',
+      descZh: '梳理这周在工作、相处和开销上该关注什么。',
       actionEn: 'View weekly spread',
       actionZh: '查看本周'
     }
   ];
 
-  const siteUrl = getSiteUrl();
+  const siteUrl = SITE_URL;
   const pageTitle = isEn ? 'Western Tarot Sanctuary' : '塔罗专厅｜自由抽牌·牌阵占卜·78张牌义';
 
   const structuredData = [
@@ -191,7 +188,7 @@ export default async function WestLandingPage({ params }: { params: Promise<{ la
 
               <p className="mt-4 max-w-[56ch] text-[15px] sm:text-[16px] leading-relaxed text-[#52525B]">
                 {isEn
-                  ? 'Draw from the classic Rider–Waite deck, look up a card meaning, or choose a spread for a question.'
+                  ? 'Start with a free tarot reading or random card draw from the 78-card Rider–Waite deck, explore card meanings and spreads, or sign in for personalized AI tarot analysis.'
                   : '从经典韦特牌组抽一张牌、查看牌义，或选一个牌阵梳理你的问题。'}
               </p>
 
@@ -200,10 +197,10 @@ export default async function WestLandingPage({ params }: { params: Promise<{ la
                 {/* 实心主按钮：直达 /{lang}/draw?count=1 */}
                 <Link
                   href={`/${lang}/draw?count=1`}
-                  aria-label={isEn ? 'Draw one card from the tarot deck' : '抽一张牌：进入自由抽牌'}
+                  aria-label={isEn ? 'Draw a free tarot card from the deck' : '抽一张牌：进入自由抽牌'}
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-sm bg-[#171717] px-6 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#333333] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
                 >
-                  <span>{isEn ? 'Draw one card' : '抽一张牌'}</span>
+                  <span>{isEn ? 'Draw a free card' : '抽一张牌'}</span>
                   <span aria-hidden="true">→</span>
                 </Link>
 
@@ -264,36 +261,19 @@ export default async function WestLandingPage({ params }: { params: Promise<{ la
             </span>
           </div>
 
-          <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <ToolCardGridMotion className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
             {tools.map((tool) => (
-              <Link
+              <FeatureCard
                 key={tool.href}
                 href={tool.href}
-                className="group flex flex-col justify-between rounded-sm border border-[#E4E4E7] bg-white p-6 transition-[border-color,background-color] hover:border-[#171717] hover:bg-[#F5F5F6]/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717]"
-              >
-                <div>
-                  <h3 className="font-serif text-[17px] font-normal tracking-tight text-[#171717] transition-colors group-hover:text-[#171717]">
-                    {isEn ? tool.titleEn : tool.titleZh}
-                  </h3>
-                  {!isEn && (
-                    <p className="mt-1 text-[12px] tracking-wide text-[#52525B]">
-                      {tool.titleEn}
-                    </p>
-                  )}
-                  <p className="mt-3 text-[13.5px] leading-relaxed text-[#52525B]">
-                    {isEn ? tool.descEn : tool.descZh}
-                  </p>
-                </div>
-
-                <div className="mt-6 flex min-h-[44px] items-center gap-1.5 border-t border-[#E4E4E7] pt-4 text-[13px] font-medium text-[#171717]">
-                  <span>{isEn ? tool.actionEn : tool.actionZh}</span>
-                  <span aria-hidden="true" className="transition-transform group-hover:translate-x-0.5">
-                    →
-                  </span>
-                </div>
-              </Link>
+                icon={tool.icon}
+                title={isEn ? tool.titleEn : tool.titleZh}
+                subtitle={isEn ? tool.titleZh : tool.titleEn}
+                desc={isEn ? tool.descEn : tool.descZh}
+                action={isEn ? tool.actionEn : tool.actionZh}
+              />
             ))}
-          </div>
+          </ToolCardGridMotion>
         </div>
       </section>
     </div>

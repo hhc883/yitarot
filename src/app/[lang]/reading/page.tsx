@@ -65,10 +65,20 @@ export default async function ReadingPage({
   return (
     <div className="w-full max-w-6xl mx-auto px-4 py-8 sm:py-12">
       <JsonLd data={structuredData} />
+      <header className="text-center mb-8 max-w-2xl mx-auto">
+        <h1 className="font-serif font-bold text-2xl sm:text-3xl lg:text-4xl text-[#171717] tracking-tight">
+          {isEn ? 'AI Tarot Reading' : '塔罗完整解读'}
+        </h1>
+        <p className="text-xs sm:text-sm text-[#52525B] mt-2">
+          {isEn
+            ? 'Clarify your question, pick a spread, and draw cards for personalized AI tarot analysis (free with sign-in).'
+            : '凝练心中困惑，选定牌阵与视角，抽牌获取 AI 深度解读（登录后免费使用）。'}
+        </p>
+      </header>
       <Suspense
         fallback={
-          <div className="py-20 text-center text-xs font-serif text-[#736B5E] animate-pulse">
-            {isEn ? 'Loading oracle...' : '正在载入神谕牌阵...'}
+          <div className="py-20 text-center text-xs font-serif text-[#52525B] animate-pulse">
+            {isEn ? 'Loading AI tarot spread...' : '正在载入神谕牌阵...'}
           </div>
         }
       >

@@ -1,0 +1,146 @@
+[
+  {
+    "id": "bench-01-exam-quiet",
+    "question": "这次考研复试能不能顺利上岸？",
+    "lines": [7, 7, 7, 7, 7, 7],
+    "castDateIso": "2026-03-15T10:00:00+08:00",
+    "expected": {
+      "topic": "exam",
+      "primaryYongShen": ["父母"],
+      "mustHavePatterns": ["all-quiet", "liu-chong-gua"],
+      "mustHitCasePrefix": "ly.case.exam."
+    }
+  },
+  {
+    "id": "bench-02-health-six-chong-override",
+    "question": "昨天突然发烧感冒咳嗽，吃药多久能好？",
+    "lines": [7, 7, 7, 7, 7, 7],
+    "castDateIso": "2026-03-15T10:00:00+08:00",
+    "expected": {
+      "topic": "health",
+      "primaryYongShen": ["官鬼", "子孙"],
+      "mustHavePatterns": ["liu-chong-gua"],
+      "mustHitOverrideIds": ["ly.ov.01"],
+      "mustHitCasePrefix": "ly.case.health."
+    }
+  },
+  {
+    "id": "bench-03-finance-hidden-fushen",
+    "question": "这笔副业项目投资能赚钱回本吗？",
+    "lines": [8, 8, 7, 7, 7, 7],
+    "castDateIso": "2026-04-10T14:00:00+08:00",
+    "expected": {
+      "topic": "finance",
+      "primaryYongShen": ["妻财"],
+      "mustHavePatterns": ["yong-shen-bu-xian", "all-quiet"],
+      "expectFuShen": true,
+      "mustHitCasePrefix": "ly.case.finance."
+    }
+  },
+  {
+    "id": "bench-04-property-six-he",
+    "question": "看中一套二手房，买来自住稳妥吗？",
+    "lines": [7, 7, 7, 8, 8, 8],
+    "castDateIso": "2026-05-12T09:00:00+08:00",
+    "expected": {
+      "topic": "property",
+      "primaryYongShen": ["父母"],
+      "mustHavePatterns": ["liu-he-gua", "all-quiet"],
+      "mustHitCasePrefix": "ly.case.property."
+    }
+  },
+  {
+    "id": "bench-05-career-single-moving",
+    "question": "最近在面试大厂新岗位，能拿到 Offer 吗？",
+    "lines": [7, 7, 9, 7, 7, 7],
+    "castDateIso": "2026-06-08T15:00:00+08:00",
+    "expected": {
+      "topic": "career",
+      "primaryYongShen": ["官鬼"],
+      "mustHavePatterns": ["moving", "single-moving"],
+      "mustHitCasePrefix": "ly.case.career."
+    }
+  },
+  {
+    "id": "bench-06-love-female-route",
+    "question": "我和男朋友冷战一周了，还能复合吗？",
+    "lines": [7, 7, 7, 8, 8, 8],
+    "castDateIso": "2026-07-02T20:00:00+08:00",
+    "expected": {
+      "topic": "love",
+      "primaryYongShen": ["官鬼"],
+      "mustHavePatterns": ["liu-he-gua"],
+      "mustHitCasePrefix": "ly.case.love."
+    }
+  },
+  {
+    "id": "bench-07-love-male-route",
+    "question": "最近在追一个女生，能确定恋爱关系吗？",
+    "lines": [7, 7, 7, 8, 8, 8],
+    "castDateIso": "2026-07-02T20:00:00+08:00",
+    "expected": {
+      "topic": "love",
+      "primaryYongShen": ["妻财"],
+      "mustHavePatterns": ["liu-he-gua"],
+      "mustHitCasePrefix": "ly.case.love."
+    }
+  },
+  {
+    "id": "bench-08-lawsuit-multi-moving",
+    "question": "公司无故裁员不给赔偿，申请劳动仲裁能赢吗？",
+    "lines": [9, 6, 9, 6, 7, 8],
+    "castDateIso": "2026-08-18T11:00:00+08:00",
+    "expected": {
+      "topic": "lawsuit",
+      "primaryYongShen": ["官鬼"],
+      "mustHavePatterns": ["moving", "multi-moving"],
+      "mustHitCasePrefix": "ly.case.lawsuit."
+    }
+  },
+  {
+    "id": "bench-09-lost-document",
+    "question": "护照和身份证在家里找不到了，还能找回来吗？",
+    "lines": [7, 7, 7, 8, 8, 8],
+    "castDateIso": "2026-09-05T16:00:00+08:00",
+    "expected": {
+      "topic": "lost_found",
+      "primaryYongShen": ["父母"],
+      "mustHavePatterns": ["all-quiet"],
+      "mustHitCasePrefix": "ly.case.lost."
+    }
+  },
+  {
+    "id": "bench-10-lost-pet",
+    "question": "家里的橘猫昨晚跑丢了，还能找到吗？",
+    "lines": [7, 7, 7, 7, 7, 7],
+    "castDateIso": "2026-09-06T08:00:00+08:00",
+    "expected": {
+      "topic": "lost_found",
+      "primaryYongShen": ["子孙"],
+      "mustHavePatterns": ["all-quiet"],
+      "mustHitCasePrefix": "ly.case.lost."
+    }
+  },
+  {
+    "id": "bench-11-finance-tan-sheng-wang-ke",
+    "question": "和朋友合伙做电商，年底能盈利分红吗？",
+    "lines": [9, 7, 7, 7, 9, 7],
+    "castDateIso": "2026-05-20T10:00:00+08:00",
+    "expected": {
+      "topic": "finance",
+      "primaryYongShen": ["妻财"],
+      "mustHavePatterns": ["moving", "tan-sheng-wang-ke"],
+      "mustHitOverrideIds": ["ly.ov.03"]
+    }
+  },
+  {
+    "id": "bench-12-general-fallback",
+    "question": "下个月整体运势如何，有什么要注意的？",
+    "lines": [8, 7, 8, 7, 8, 7],
+    "castDateIso": "2026-10-01T12:00:00+08:00",
+    "expected": {
+      "topic": "general",
+      "mustHavePatterns": ["all-quiet"]
+    }
+  }
+]

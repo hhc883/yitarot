@@ -39,6 +39,22 @@ export async function generateMetadata({
     };
   }
 
+  const otherLang = lang === 'en' ? 'zh' : 'en';
+  const siblingPost = getPostBySlug(post.slug, otherLang);
+  const selfUrl = `${siteUrl}/${lang}/blog/${post.slug}`;
+  const alternates: Metadata['alternates'] = siblingPost
+    ? {
+        canonical: selfUrl,
+        languages: {
+          zh: `${siteUrl}/zh/blog/${post.slug}`,
+          en: `${siteUrl}/en/blog/${post.slug}`,
+          'x-default': `${siteUrl}/zh/blog/${post.slug}`
+        }
+      }
+    : {
+        canonical: selfUrl
+      };
+
   const title = `${post.title} | YiTatro`;
   const description = post.description;
 
@@ -46,18 +62,11 @@ export async function generateMetadata({
     title,
     description,
     keywords: post.tags.concat(['YiTatro', post.category, lang === 'en' ? 'Article' : '研习文章']),
-    alternates: {
-      canonical: `${siteUrl}/${lang}/blog/${post.slug}`,
-      languages: {
-        zh: `${siteUrl}/zh/blog/${post.slug}`,
-        en: `${siteUrl}/en/blog/${post.slug}`,
-        'x-default': `${siteUrl}/zh/blog/${post.slug}`
-      }
-    },
+    alternates,
     openGraph: {
       title,
       description,
-      url: `${siteUrl}/${lang}/blog/${post.slug}`,
+      url: selfUrl,
       siteName: 'YiTatro',
       locale: lang === 'en' ? 'en_US' : 'zh_CN',
       type: 'article',

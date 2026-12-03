@@ -34,10 +34,18 @@ export interface PillarData {
   lifeDomainZh: string;
   /** 十神（日柱主星为「日主/元神」） */
   shiShen?: string;
+  /** 天干十神（中文标准口径，日柱为「日主」） */
+  ganShiShenZh?: string;
+  /** 天干十神（英文标准口径，日柱为「Day Master」） */
+  ganShiShenEn?: string;
   /** 地支藏干 */
   hideGan?: string[];
   /** 地支藏干十神 */
   shiShenZhi?: string[];
+  /** 地支藏干十神（中文） */
+  hideGanShiShenZh?: string[];
+  /** 地支藏干十神（英文） */
+  hideGanShiShenEn?: string[];
   /** 旬空 */
   xunKong?: string;
   /** 星运（日主对本柱地支十二长生） */
@@ -53,7 +61,9 @@ export interface BaZiOptions {
   gender?: "male" | "female" | 1 | 0;
   /** 早晚子时流派：2 为区分早晚子时（23点日柱不变，默认），1 为 23 点换日柱 */
   sect?: 1 | 2;
-  /** 返回大运步数（默认 8 步） */
+  /** 起运流派：1 或 2（透传 lunar-typescript getYun(gender, yunSect)） */
+  yunSect?: 1 | 2;
+  /** 返回大运步数（默认 10 步） */
   daYunCount?: number;
   /** 出生地经度（东经为正，西经为负），用于真太阳时校准 */
   longitude?: number;
@@ -140,6 +150,8 @@ export interface BaZiCalculationResult {
   lackingElement: WuXing | null;
   elementRecommendationsEn: string;
   elementRecommendationsZh: string;
+  surfaceElementsNoteEn?: string;
+  surfaceElementsNoteZh?: string;
   /** 早晚子时流派（1=23点换日柱，2=区分早晚子时） */
   sect?: 1 | 2;
   /** 胎元 */
@@ -159,17 +171,25 @@ export interface BaZiCalculationResult {
     xiaoYun?: PillarData;
     liuNian?: PillarData;
   };
-  /** 起运与大运流年 */
+  /** 起运与大运流年（未传 gender 时为 null） */
   yun?: {
     gender: "male" | "female";
+    forward: boolean;
     startYear: number;
     startMonth: number;
     startDay: number;
     startDate: string;
+    startYearOffset: number;
+    startMonthOffset: number;
+    startDayOffset: number;
+    startSolarYmd: string;
+    ageCaliberZh: string;
+    ageCaliberEn: string;
     xiaoYunGanZhi?: string;
     currentYearGanZhi?: string;
     daYun: DaYunStep[];
-  };
+    steps: DaYunStep[];
+  } | null;
   /** 真太阳时校准结果（仅启用真太阳时时返回） */
   trueSolarTime?: TrueSolarTimeResult;
 }
@@ -440,6 +460,19 @@ export const SHISHEN_SHORT: Record<string, string> = {
   偏印: "枭", 正印: "印",
 };
 
+export const TEN_GOD_EN_MAP: Record<string, string> = {
+  比肩: "Friend",
+  劫财: "Rob Wealth",
+  食神: "Eating God",
+  伤官: "Hurting Officer",
+  偏财: "Indirect Wealth",
+  正财: "Direct Wealth",
+  七杀: "Seven Killings",
+  正官: "Direct Officer",
+  偏印: "Indirect Resource",
+  正印: "Direct Resource",
+};
+
 function getXunKongOf(gan: string, zhi: string): string {
   const gIdx = STEMS_10.indexOf(gan as (typeof STEMS_10)[number]);
   const zIdx = ZHI_ORDER.indexOf(zhi as (typeof ZHI_ORDER)[number]);
@@ -583,6 +616,39 @@ function getChangSheng(gan: string, zhi: string): string {
   return CHANG_SHENG_ORDER[step];
 }
 
+function validateBirthDateTime(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number
+): void {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    !Number.isInteger(hour) ||
+    !Number.isInteger(minute)
+  ) {
+    throw new Error("Birth date and time parameters must be valid integers.");
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    throw new Error(`Non-existent solar calendar date: ${year}-${month}-${day}`);
+  }
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    throw new Error(`Invalid birth time: ${hour}:${minute} (expected hour 0-23, minute 0-59).`);
+  }
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  probe.setUTCFullYear(year);
+  if (
+    probe.getUTCFullYear() !== year ||
+    probe.getUTCMonth() !== month - 1 ||
+    probe.getUTCDate() !== day
+  ) {
+    throw new Error(`Non-existent solar calendar date: ${year}-${month}-${day}`);
+  }
+}
+
 /**
  * Calculates BaZi Four Pillars, Day Master, Five Elements, Ten Gods, XunKong, and DaYun
  */
@@ -594,6 +660,8 @@ export function calculateBaZi(
   minute: number = 0,
   options: BaZiOptions = {}
 ): BaZiCalculationResult {
+  validateBirthDateTime(year, month, day, hour, minute);
+
   const sect: 1 | 2 = options.sect === 1 ? 1 : 2;
   const hasValidLon =
     typeof options.longitude === "number" &&
@@ -642,6 +710,14 @@ export function calculateBaZi(
   const timeGanInfo = STEMS_MAP[timeGan] || STEMS_MAP["甲"];
   const timeZhiInfo = BRANCHES_MAP[timeZhi] || BRANCHES_MAP["子"];
 
+  const yearShiShenGan = eightChar.getYearShiShenGan();
+  const monthShiShenGan = eightChar.getMonthShiShenGan();
+  const timeShiShenGan = eightChar.getTimeShiShenGan();
+  const yearShiShenZhi = eightChar.getYearShiShenZhi();
+  const monthShiShenZhi = eightChar.getMonthShiShenZhi();
+  const dayShiShenZhi = eightChar.getDayShiShenZhi();
+  const timeShiShenZhi = eightChar.getTimeShiShenZhi();
+
   const pillars = {
     year: {
       nameEn: "Year Pillar",
@@ -653,9 +729,13 @@ export function calculateBaZi(
       naYin: eightChar.getYearNaYin(),
       lifeDomainEn: "Ancestry, Social Persona & Generational Theme",
       lifeDomainZh: "祖业根基、外在气象与早年社会运势",
-      shiShen: eightChar.getYearShiShenGan(),
+      shiShen: yearShiShenGan,
+      ganShiShenZh: yearShiShenGan,
+      ganShiShenEn: TEN_GOD_EN_MAP[yearShiShenGan] || yearShiShenGan,
       hideGan: eightChar.getYearHideGan(),
-      shiShenZhi: eightChar.getYearShiShenZhi(),
+      shiShenZhi: yearShiShenZhi,
+      hideGanShiShenZh: yearShiShenZhi,
+      hideGanShiShenEn: yearShiShenZhi.map((s) => TEN_GOD_EN_MAP[s] || s),
       xunKong: eightChar.getYearXunKong(),
       xingYun: eightChar.getYearDiShi(),
       ziZuo: getChangSheng(yearGan, yearZhi),
@@ -671,9 +751,13 @@ export function calculateBaZi(
       naYin: eightChar.getMonthNaYin(),
       lifeDomainEn: "Career Calling, Parents & Societal Drive",
       lifeDomainZh: "事业格局、父母家风与青年进取运势",
-      shiShen: eightChar.getMonthShiShenGan(),
+      shiShen: monthShiShenGan,
+      ganShiShenZh: monthShiShenGan,
+      ganShiShenEn: TEN_GOD_EN_MAP[monthShiShenGan] || monthShiShenGan,
       hideGan: eightChar.getMonthHideGan(),
-      shiShenZhi: eightChar.getMonthShiShenZhi(),
+      shiShenZhi: monthShiShenZhi,
+      hideGanShiShenZh: monthShiShenZhi,
+      hideGanShiShenEn: monthShiShenZhi.map((s) => TEN_GOD_EN_MAP[s] || s),
       xunKong: eightChar.getMonthXunKong(),
       xingYun: eightChar.getMonthDiShi(),
       ziZuo: getChangSheng(monthGan, monthZhi),
@@ -689,9 +773,13 @@ export function calculateBaZi(
       naYin: eightChar.getDayNaYin(),
       lifeDomainEn: "The True Self (Day Master) & Intimate Palace",
       lifeDomainZh: "本命日主元神与夫妻婚姻内宫",
-      shiShen: options.gender === "female" || options.gender === 0 ? "元女" : "元男",
+      shiShen: options.gender === "female" || options.gender === 0 ? "元女" : options.gender === "male" || options.gender === 1 ? "元男" : "日主",
+      ganShiShenZh: "日主",
+      ganShiShenEn: "Day Master",
       hideGan: eightChar.getDayHideGan(),
-      shiShenZhi: eightChar.getDayShiShenZhi(),
+      shiShenZhi: dayShiShenZhi,
+      hideGanShiShenZh: dayShiShenZhi,
+      hideGanShiShenEn: dayShiShenZhi.map((s) => TEN_GOD_EN_MAP[s] || s),
       xunKong: eightChar.getDayXunKong(),
       xingYun: eightChar.getDayDiShi(),
       ziZuo: getChangSheng(dayGan, dayZhi),
@@ -707,9 +795,13 @@ export function calculateBaZi(
       naYin: eightChar.getTimeNaYin(),
       lifeDomainEn: "Inner Ambition, Children & Late-Life Legacy",
       lifeDomainZh: "深层潜意识、子女晚景与归宿归宿",
-      shiShen: eightChar.getTimeShiShenGan(),
+      shiShen: timeShiShenGan,
+      ganShiShenZh: timeShiShenGan,
+      ganShiShenEn: TEN_GOD_EN_MAP[timeShiShenGan] || timeShiShenGan,
       hideGan: eightChar.getTimeHideGan(),
-      shiShenZhi: eightChar.getTimeShiShenZhi(),
+      shiShenZhi: timeShiShenZhi,
+      hideGanShiShenZh: timeShiShenZhi,
+      hideGanShiShenEn: timeShiShenZhi.map((s) => TEN_GOD_EN_MAP[s] || s),
       xunKong: eightChar.getTimeXunKong(),
       xingYun: eightChar.getTimeDiShi(),
       ziZuo: getChangSheng(timeGan, timeZhi),
@@ -797,36 +889,75 @@ export function calculateBaZi(
     elementRecommendationsZh = "五行气场流转相对中和平衡，平日重在修心养性、顺应四时节气，自得安泰吉祥。";
   }
 
-  const genderNum = options.gender === "female" || options.gender === 0 ? 0 : 1;
-  const yunObj = eightChar.getYun(genderNum);
-  const maxSteps = Math.max(1, Math.min(12, options.daYunCount ?? 10));
-  const allDaYun = yunObj.getDaYun(1 + maxSteps);
-  const firstXiaoYun = allDaYun[0]?.getXiaoYun()?.[0]?.getGanZhi();
-  const firstLiuNian = allDaYun[0]?.getLiuNian()?.[0]?.getGanZhi();
-  // 包含第 0 步「小运」以及后续 maxSteps 步「大运」
-  const daYun: DaYunStep[] = allDaYun.slice(0, 1 + maxSteps).map((dy, idx) => {
-    const xiaoList = dy.getXiaoYun();
-    return {
-      index: dy.getIndex(),
-      isXiaoYun: idx === 0,
-      ganZhi: idx === 0 ? "小运" : dy.getGanZhi(),
-      startAge: dy.getStartAge(),
-      endAge: dy.getEndAge(),
-      startYear: dy.getStartYear(),
-      endYear: dy.getEndYear(),
-      liuNian: dy.getLiuNian().map((ln, lIdx) => ({
-        year: ln.getYear(),
-        age: ln.getAge(),
-        ganZhi: ln.getGanZhi(),
-        xiaoYunGanZhi: xiaoList[lIdx]?.getGanZhi() ?? firstXiaoYun,
-        liuYue: ln.getLiuYue().map((ly, mIdx) => ({
-          termName: LIU_YUE_TERMS[mIdx]?.[0] ?? ly.getMonthInChinese(),
-          termDate: LIU_YUE_TERMS[mIdx]?.[1] ?? "",
-          ganZhi: ly.getGanZhi(),
+  const surfaceElementsNoteZh =
+    "表面五行统计仅计入四柱天干与地支本气共8字，未计地支藏干权重、月令旺衰与寒暖燥湿，不可仅凭表面数量断定命局喜用神。";
+  const surfaceElementsNoteEn =
+    "Surface Five-Element counts reflect only the 8 surface stems and branches (excluding hidden stems, seasonal strength, and temperature balance), and do not determine YongShen.";
+
+  const hasGender =
+    options.gender === "male" ||
+    options.gender === "female" ||
+    options.gender === 1 ||
+    options.gender === 0;
+
+  let yun: BaZiCalculationResult["yun"] = null;
+  let firstXiaoYun: string | undefined;
+  let firstLiuNian: string | undefined;
+
+  if (hasGender) {
+    const genderNum = options.gender === "female" || options.gender === 0 ? 0 : 1;
+    const yunObj =
+      options.yunSect === 1 || options.yunSect === 2
+        ? eightChar.getYun(genderNum, options.yunSect)
+        : eightChar.getYun(genderNum);
+    const maxSteps = Math.max(1, Math.min(12, options.daYunCount ?? 10));
+    const allDaYun = yunObj.getDaYun(1 + maxSteps);
+    firstXiaoYun = allDaYun[0]?.getXiaoYun()?.[0]?.getGanZhi();
+    firstLiuNian = allDaYun[0]?.getLiuNian()?.[0]?.getGanZhi();
+    // 包含第 0 步「小运」以及后续 maxSteps 步「大运」
+    const daYun: DaYunStep[] = allDaYun.slice(0, 1 + maxSteps).map((dy, idx) => {
+      const xiaoList = dy.getXiaoYun();
+      return {
+        index: dy.getIndex(),
+        isXiaoYun: idx === 0,
+        ganZhi: idx === 0 ? "小运" : dy.getGanZhi(),
+        startAge: dy.getStartAge(),
+        endAge: dy.getEndAge(),
+        startYear: dy.getStartYear(),
+        endYear: dy.getEndYear(),
+        liuNian: dy.getLiuNian().map((ln, lIdx) => ({
+          year: ln.getYear(),
+          age: ln.getAge(),
+          ganZhi: ln.getGanZhi(),
+          xiaoYunGanZhi: xiaoList[lIdx]?.getGanZhi() ?? firstXiaoYun,
+          liuYue: ln.getLiuYue().map((ly, mIdx) => ({
+            termName: LIU_YUE_TERMS[mIdx]?.[0] ?? ly.getMonthInChinese(),
+            termDate: LIU_YUE_TERMS[mIdx]?.[1] ?? "",
+            ganZhi: ly.getGanZhi(),
+          })),
         })),
-      })),
+      };
+    });
+
+    yun = {
+      gender: genderNum === 1 ? "male" : "female",
+      forward: yunObj.isForward(),
+      startYear: yunObj.getStartYear(),
+      startMonth: yunObj.getStartMonth(),
+      startDay: yunObj.getStartDay(),
+      startDate: yunObj.getStartSolar().toYmd(),
+      startYearOffset: yunObj.getStartYear(),
+      startMonthOffset: yunObj.getStartMonth(),
+      startDayOffset: yunObj.getStartDay(),
+      startSolarYmd: yunObj.getStartSolar().toYmd(),
+      ageCaliberZh: "虚岁（出生当年记为1岁，按农历年虚岁计）",
+      ageCaliberEn: "Nominal age (1 at birth year, lunar-year based)",
+      xiaoYunGanZhi: firstXiaoYun,
+      currentYearGanZhi: firstLiuNian,
+      daYun,
+      steps: daYun.slice(1),
     };
-  });
+  }
 
   const siLing = getSiLingStem(solar, monthZhi);
   const extraPillars = {
@@ -850,6 +981,8 @@ export function calculateBaZi(
     lackingElement,
     elementRecommendationsEn,
     elementRecommendationsZh,
+    surfaceElementsNoteEn,
+    surfaceElementsNoteZh,
     sect,
     taiYuan: eightChar.getTaiYuan(),
     taiXi: eightChar.getTaiXi(),
@@ -858,16 +991,29 @@ export function calculateBaZi(
     dayXunKong: eightChar.getDayXunKong(),
     siLing,
     extraPillars,
-    yun: {
-      gender: genderNum === 1 ? "male" : "female",
-      startYear: yunObj.getStartYear(),
-      startMonth: yunObj.getStartMonth(),
-      startDay: yunObj.getStartDay(),
-      startDate: yunObj.getStartSolar().toYmd(),
-      xiaoYunGanZhi: firstXiaoYun,
-      currentYearGanZhi: firstLiuNian,
-      daYun,
-    },
+    yun,
     ...(trueSolarTime ? { trueSolarTime } : {}),
   };
+}
+
+/**
+ * Calculates DaYun (Luck Pillars) for a given birth date/time and gender.
+ * Delegates to calculateBaZi to keep a single chart engine.
+ */
+export function calculateBaZiYun(
+  year: number,
+  month: number,
+  day: number,
+  hour: number = 12,
+  minute: number = 0,
+  gender: "male" | "female" | 1 | 0 = "male",
+  yunSect: 1 | 2 = 2,
+  daYunCount: number = 10
+): NonNullable<BaZiCalculationResult["yun"]> {
+  const res = calculateBaZi(year, month, day, hour, minute, {
+    gender,
+    yunSect,
+    daYunCount,
+  });
+  return res.yun!;
 }

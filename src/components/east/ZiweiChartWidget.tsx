@@ -29,8 +29,16 @@ export function ZiweiChartWidget({ lang = 'zh' }: { lang?: string }) {
     () => chart.palaces.find((p) => p.isLifePalace)?.index ?? 11
   );
 
+  const [inputError, setInputError] = useState('');
   const runCalculate = (y: number, m: number, d: number, h: number, min: number, g: 'male' | 'female') => {
-    const res = calculateZiwei(y, m, d, h, min, { gender: g });
+    let res: ZiweiChartResult;
+    try {
+      res = calculateZiwei(y, m, d, h, min, { gender: g });
+    } catch {
+      setInputError(isEn ? 'Choose a valid date between 1920 and 2035.' : '请选择 1920 至 2035 年之间的有效日期。');
+      return;
+    }
+    setInputError('');
     setChart(res);
     const lifeIdx = res.palaces.find((p) => p.isLifePalace)?.index ?? 11;
     setActivePalaceIndex(lifeIdx);
@@ -128,6 +136,7 @@ export function ZiweiChartWidget({ lang = 'zh' }: { lang?: string }) {
 
         <form onSubmit={handleCalculate} className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
+            {inputError && <span role="alert" className="text-xs">{inputError}</span>}
             <DateTimePickerPopover
               year={year}
               month={month}
@@ -441,7 +450,7 @@ export function ZiweiChartWidget({ lang = 'zh' }: { lang?: string }) {
           </div>
           <p className="text-zinc-700 leading-relaxed">{selectedPalace.summaryZh}</p>
           <div className="text-zinc-500">
-            主星：{selectedPalace.majorStars.map((s) => `${s.name}(${s.brightness || '平'}${s.transformation || ''})`).join('、') || '空宫'}
+            主星：{selectedPalace.majorStars.map((s) => `${s.name}(${s.brightness || ''}${s.transformation || ''})`).join('、') || '空宫'}
           </div>
           <div className="text-zinc-500">
             辅煞：{selectedPalace.minorStars.map((s) => `${s.name}${s.brightness ? `(${s.brightness})` : ''}`).join('、') || '无'}
@@ -453,7 +462,7 @@ export function ZiweiChartWidget({ lang = 'zh' }: { lang?: string }) {
             <h3 className="font-serif text-base font-semibold text-zinc-900">
               {isEn ? 'Birth Chart Overview' : '命局总览与合婚'}
             </h3>
-            <p className="mt-1.5 text-xs text-zinc-600 leading-relaxed">{chart.overallProfileZh.personality}</p>
+            <p className="mt-1.5 text-xs text-zinc-600 leading-relaxed">{(isEn ? chart.overallProfileEn : chart.overallProfileZh).personality}</p>
           </div>
           <Link
             href={`/${lang}/east/ziwei-marriage`}
@@ -465,7 +474,11 @@ export function ZiweiChartWidget({ lang = 'zh' }: { lang?: string }) {
         </div>
       </div>
 
-      <div className="w-full mb-6">
+      <div className="w-full mb-6 space-y-3">
+        <details className="rounded-xl border border-zinc-200 p-4 text-sm">
+          <summary>{isEn ? 'Natal transformations by palace' : '生年四化落宫'}</summary>
+          <ul>{chart.transformationLocations.map((item) => <li key={item.key}>{isEn ? item.labelEn : item.labelZh} · {item.palaceBranch}</li>)}</ul>
+        </details>
         <EastAiReadingPanel
           kind="ziwei"
           titleZh="让 AI 深度解盘"
@@ -478,7 +491,7 @@ export function ZiweiChartWidget({ lang = 'zh' }: { lang?: string }) {
               .map((p) => `${p.name}(${p.stem}${p.branch}):${p.majorStars.map((s) => `${s.name}${s.brightness || ''}${s.transformation ? `化${s.transformation}` : ''}`).join('/') || '空宫'}`)
               .join('；')}`,
           ].join('\n')}
-          localFallback={chart.overallProfileZh.personality}
+          localFallback={(isEn ? chart.overallProfileEn : chart.overallProfileZh).personality}
           spendType="bazi"
           lang={lang}
           resetKey={`${chart.lunarDate.fullText}-${chart.genderLabel}-${chart.bureau.nameZh}-${chart.lifePalaceBranch}`}

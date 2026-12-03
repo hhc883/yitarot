@@ -2,8 +2,7 @@ import { NextRequest } from 'next/server';
 import { streamLiuYaoReading, LiuYaoAiRequest } from '@/lib/metaphysics/east-ai';
 import { normalizeIChingReading } from '@/lib/metaphysics/iching';
 import { verifyReadingSpend, pointsErrorResponse } from '@/lib/points/server';
-import { auditLiuYaoReport } from '@/lib/kb/guard';
-import type { KnowledgeBundle } from '@/lib/kb/types';
+import { auditLiuYaoV2Report, type AdjudicationBundle } from '@/lib/kb-v2/liuyao';
 import { createReadingUsageTracker } from '@/lib/llm/reading-usage';
 
 export async function POST(req: NextRequest) {
@@ -39,12 +38,12 @@ export async function POST(req: NextRequest) {
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          let bundle: KnowledgeBundle | undefined;
+          let v2Bundle: AdjudicationBundle | undefined;
 
           for await (const chunk of tracker.track(
             streamLiuYaoReading(request, {
-              onKnowledge: (b) => {
-                bundle = b;
+              onV2Bundle: (b) => {
+                v2Bundle = b;
               }
             })
           )) {
@@ -54,14 +53,14 @@ export async function POST(req: NextRequest) {
           }
 
           // 流结束后审计
-          if (bundle) {
-            const audit = auditLiuYaoReport(fullReportText, {
-              allowedRefs: bundle.hits.map(h => h.ref),
-              reading: request.reading,
-              lang: request.lang === 'en' ? 'en' : 'zh'
-            });
-            if (!audit.ok) {
-              console.warn('[liuyao-guard]', audit.issues);
+          if (v2Bundle) {
+            const lang = request.lang === 'en' ? 'en' : 'zh';
+            const audit = auditLiuYaoV2Report(fullReportText, v2Bundle, lang);
+            if (!audit.ok || audit.issues.some((i) => i.severity === 'warn')) {
+              console.warn('[liuyao-v2-guard]', {
+                route: v2Bundle.facts.route.topic,
+                issues: audit.issues,
+              });
             }
           }
 

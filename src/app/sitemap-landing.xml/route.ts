@@ -37,9 +37,15 @@ const BILINGUAL_LANDING_ROUTES = [
   ...(PAID_READINGS_ENABLED ? ['/pricing'] : []),
 ] as const;
 
+const ENGLISH_ONLY_GUIDE_ROUTES = [
+  '/en/one-card-tarot',
+  '/en/spreads/three-card',
+  '/en/spreads/celtic-cross',
+] as const;
+
 /**
- * Serves /sitemap-landing.xml with bilingual independent landing pages and
- * canonical /east/relationship/{type} pages.
+ * Serves /sitemap-landing.xml with bilingual independent landing pages,
+ * canonical /east/relationship/{type} pages, and English-only tarot guides.
  */
 export async function GET(): Promise<Response> {
   const siteUrl = getSiteUrl();
@@ -60,6 +66,10 @@ export async function GET(): Promise<Response> {
   for (const type of Object.keys(RELATIONSHIP_CONFIGS)) {
     pushLoc(`${siteUrl}/zh/east/relationship/${type}`);
     pushLoc(`${siteUrl}/en/east/relationship/${type}`);
+  }
+
+  for (const route of ENGLISH_ONLY_GUIDE_ROUTES) {
+    pushLoc(`${siteUrl}${route}`);
   }
 
   return createXmlResponse(renderUrlSetXml(entries));

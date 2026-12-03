@@ -1,57 +1,85 @@
 'use client';
 
-import React, { useState } from 'react';
-import { drawRandomCards, DrawnCard } from '@/lib/tarot/deck';
-import { ALL_CARD_DETAIL_EN } from '@/lib/tarot/card-detail-en';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  drawRandomCards,
+  DrawnCard,
+  getDaysInMonth,
+  getMonthlyPhases,
+  type MonthPhase
+} from '@/lib/tarot/deck';
+import { getTarotEvidence } from '@/lib/tarot/waite-basis';
 import { TarotCardView } from './TarotCardView';
 import { RotateCcw } from 'lucide-react';
 import { getDictionary } from '@/lib/i18n/dict';
 
-interface MonthPhase {
-  nameZh: string;
-  nameEn: string;
-  timingZh: string;
-  timingEn: string;
-  themeZh: string;
-  themeEn: string;
-}
-
-const PHASES: MonthPhase[] = [
-  { nameZh: '第一周 · 启序播种', nameEn: 'Week 1 · Inception', timingZh: '第 1 - 7 天', timingEn: 'Days 1 - 7', themeZh: '新机缘萌发与目标确立', themeEn: 'Germination & Goal Setting' },
-  { nameZh: '第二周 · 磨砺探索', nameEn: 'Week 2 · Friction', timingZh: '第 8 - 14 天', timingEn: 'Days 8 - 14', themeZh: '遭遇现实摩擦与策略微调', themeEn: 'Reality Friction & Calibration' },
-  { nameZh: '第三周 · 聚力突破', nameEn: 'Week 3 · Breakthrough', timingZh: '第 15 - 21 天', timingEn: 'Days 15 - 21', themeZh: '主线推进与关键成果涌现', themeEn: 'Momentum & Peak Milestones' },
-  { nameZh: '第四周 · 沉淀融通', nameEn: 'Week 4 · Integration', timingZh: '第 22 - 30 天', timingEn: 'Days 22 - 30', themeZh: '盘整收尾与下一阶段蓄力', themeEn: 'Harvest & Resetting Cycle' }
-];
+export type { MonthPhase };
+export { getDaysInMonth, getMonthlyPhases };
 
 export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
   const isEn = lang === 'en';
+  const cardLang: 'zh' | 'en' = isEn ? 'en' : 'zh';
   const d = getDictionary(lang);
   const t = d.fortune;
 
-  const [cards, setCards] = useState<DrawnCard[]>(() => drawRandomCards(5));
+  const [cards, setCards] = useState<DrawnCard[]>([]);
   const [activeTab, setActiveTab] = useState<'anchor' | number>('anchor');
+  const [monthMeta, setMonthMeta] = useState<{ year: number; month: number; monthName: string }>(() => ({
+    year: 2026,
+    month: 1,
+    monthName: isEn ? 'This Month' : '本月'
+  }));
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const now = new Date();
+      setMonthMeta({
+        year: now.getFullYear(),
+        month: now.getMonth() + 1,
+        monthName: now.toLocaleDateString(isEn ? 'en-US' : 'zh-CN', { month: 'long' })
+      });
+      setCards(prev => (prev.length === 5 ? prev : drawRandomCards(5)));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isEn]);
 
   const handleShuffle = () => {
     setCards(drawRandomCards(5));
     setActiveTab('anchor');
   };
 
-  const anchorCard = cards[0];
-  const weeklyCards = cards.slice(1);
+  const phases = getMonthlyPhases(monthMeta.year, monthMeta.month);
 
-  const getMeaning = (dc: DrawnCard): string => {
-    if (isEn) {
-      const en = ALL_CARD_DETAIL_EN[dc.card.slug];
-      if (en) {
-        return dc.isReversed ? en.reversedMeaning : en.uprightMeaning;
-      }
-    }
-    return dc.isReversed ? dc.card.reversedMeaning : dc.card.uprightMeaning;
+  const getCardEvidence = (dc: DrawnCard) =>
+    getTarotEvidence(dc.card.slug, dc.isReversed, cardLang);
+
+  const formatSourceLabel = (sourceName: string, sourceRef: string) => {
+    const base = sourceName.includes('Waite') ? sourceName : `A. E. Waite · ${sourceName}`;
+    return sourceRef ? `${base} · ${sourceRef}` : base;
   };
 
-  const monthName = new Date().toLocaleDateString(isEn ? 'en-US' : 'zh-CN', {
-    month: 'long'
-  });
+  if (cards.length < 5) {
+    return (
+      <div className="w-full max-w-5xl mx-auto">
+        <div className="text-center mb-8">
+          <h1 className="font-serif font-black text-2xl sm:text-4xl text-[#171717] tracking-tight">
+            {t.monthlyTitle}
+          </h1>
+          <p className="text-xs sm:text-sm font-serif text-[#52525B] mt-2">
+            {t.monthlySubtitle}
+          </p>
+        </div>
+        <div className="rounded-2xl bg-white border border-[#E4E4E7] p-8 text-center text-xs font-serif text-[#52525B]">
+          {isEn ? 'Preparing your monthly spread...' : '正在洗牌推演月度运势...'}
+        </div>
+      </div>
+    );
+  }
+
+  const anchorCard = cards[0];
+  const weeklyCards = cards.slice(1);
+  const { monthName } = monthMeta;
 
   return (
     <div className="w-full max-w-5xl mx-auto">
@@ -73,9 +101,11 @@ export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
         {/* 月度核心大牌 + 四周卡片展示 */}
         <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
           {/* 月度锚点大牌 */}
-          <div
+          <button
+            type="button"
             onClick={() => setActiveTab('anchor')}
-            className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-between ${
+            aria-pressed={activeTab === 'anchor'}
+            className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-between text-center ${
               activeTab === 'anchor'
                 ? 'bg-[#171717] text-white border-[#171717]'
                 : 'bg-[#F5F5F6] text-[#171717] border-[#E4E4E7] hover:bg-[#EBEBEF]'
@@ -85,7 +115,7 @@ export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
               <span className={`text-[10px] font-mono uppercase tracking-wider block ${
                 activeTab === 'anchor' ? 'text-white/60' : 'text-[#52525B]'
               }`}>
-                Core Anchor
+                {isEn ? 'Core Anchor' : '本月主轴'}
               </span>
               <span className="text-xs font-serif font-bold">
                 {isEn ? 'Monthly Master Archetype' : '全月统摄原型'}
@@ -98,6 +128,7 @@ export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
                 isReversed={anchorCard.isReversed}
                 isFlipped={true}
                 size="sm"
+                lang={cardLang}
               />
             </div>
 
@@ -111,18 +142,20 @@ export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
                 {isEn ? (anchorCard.isReversed ? 'Reversed' : 'Upright') : (anchorCard.isReversed ? '逆位' : '正位')}
               </span>
             </div>
-          </div>
+          </button>
 
           {/* 4 周 progression */}
           {weeklyCards.map((drawn, idx) => {
-            const phase = PHASES[idx];
+            const phase = phases[idx];
             const isSelected = activeTab === idx;
 
             return (
-              <div
+              <button
                 key={idx}
+                type="button"
                 onClick={() => setActiveTab(idx)}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-between ${
+                aria-pressed={isSelected}
+                className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col items-center justify-between text-center ${
                   isSelected
                     ? 'bg-[#171717] text-white border-[#171717]'
                     : 'bg-[#F5F5F6] text-[#171717] border-[#E4E4E7] hover:bg-[#EBEBEF]'
@@ -145,6 +178,7 @@ export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
                     isReversed={drawn.isReversed}
                     isFlipped={true}
                     size="sm"
+                    lang={cardLang}
                   />
                 </div>
 
@@ -158,7 +192,7 @@ export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
                     {isEn ? (drawn.isReversed ? 'Reversed' : 'Upright') : (drawn.isReversed ? '逆位' : '正位')}
                   </span>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -166,93 +200,133 @@ export function MonthlyTarotWidget({ lang = 'zh' }: { lang?: string }) {
         {/* 详情解读面板 */}
         <div className="p-6 rounded-xl bg-[#F5F5F6] border border-[#E4E4E7] space-y-4">
           {activeTab === 'anchor' ? (
-            <div>
-              <div className="pb-3 border-b border-[#E4E4E7] flex items-baseline justify-between">
+            (() => {
+              const evidence = getCardEvidence(anchorCard);
+              const cardName = isEn ? anchorCard.card.nameEn : anchorCard.card.nameZh;
+              const orientation = isEn
+                ? (anchorCard.isReversed ? 'Reversed' : 'Upright')
+                : (anchorCard.isReversed ? '逆位' : '正位');
+              return (
                 <div>
-                  <span className="text-[11px] font-mono tracking-widest text-[#52525B] uppercase block">
-                    MONTHLY MASTER LESSON
-                  </span>
-                  <h3 className="font-serif font-black text-lg text-[#171717]">
-                    {monthName} {isEn ? 'Core Lesson' : '核心课题'} · {isEn ? anchorCard.card.nameEn : anchorCard.card.nameZh}（{isEn ? (anchorCard.isReversed ? 'Reversed' : 'Upright') : (anchorCard.isReversed ? '逆位' : '正位')}）
-                  </h3>
-                </div>
-                <span className="text-xs font-serif text-[#52525B]">
-                  {isEn ? 'Monthly Overarching Baseline' : '全局能量主轴'}
-                </span>
-              </div>
+                  <div className="pb-3 border-b border-[#E4E4E7] flex items-baseline justify-between flex-wrap gap-2">
+                    <div>
+                      <span className="text-[11px] font-mono tracking-widest text-[#52525B] uppercase block">
+                        {isEn ? 'SITE PERIOD LAYOUT · MONTHLY MASTER SLOT' : '本站月度时段位阶 · 核心主牌位'}
+                      </span>
+                      <h3 className="font-serif font-black text-lg text-[#171717]">
+                        {isEn
+                          ? `${monthName} Core Slot · ${cardName} (${orientation})`
+                          : `${monthName} 核心位 · ${cardName}（${orientation}）`}
+                      </h3>
+                    </div>
+                    <span className="text-xs font-serif text-[#52525B]">
+                      {isEn ? 'Site layout: Monthly Overarching Baseline' : '本站位阶定义：全局能量主轴'}
+                    </span>
+                  </div>
 
-              <div className="space-y-3 text-xs font-serif leading-relaxed text-[#171717] mt-4">
-                <div>
-                  <span className="font-bold text-[#52525B] block mb-0.5">
-                    {isEn ? '【Monthly Evolutionary Leitmotif】' : '【本月心智成长主旋律】'}
-                  </span>
-                  <p className="text-[#171717]">
-                    {getMeaning(anchorCard)}
-                  </p>
+                  <div className="space-y-3 text-xs font-serif leading-relaxed text-[#171717] mt-4">
+                    <div>
+                      <span className="font-bold text-[#52525B] block mb-0.5">
+                        {isEn ? 'Verified Card Meaning' : '【核验牌义】'}
+                      </span>
+                      {evidence ? (
+                        <>
+                          <p className="text-[#171717]">
+                            {evidence.basisText}
+                          </p>
+                          <p className="mt-2 text-[11px] text-[#52525B]">
+                            {isEn ? 'Original source: ' : '原始文献依据：'}
+                            <a
+                              href={evidence.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#171717] underline underline-offset-4 hover:text-[#52525B]"
+                            >
+                              {formatSourceLabel(evidence.sourceName, evidence.sourceRef)}
+                            </a>
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-[#52525B]">
+                          {isEn
+                            ? `No verified A. E. Waite source excerpt is currently available for ${cardName} (${orientation}).`
+                            : `暂无「${cardName}（${orientation}）」对应的 A. E. Waite 原始文献核验释义。`}
+                        </p>
+                      )}
+                      <Link
+                        href={`/${cardLang}/cards/${anchorCard.card.slug}`}
+                        className="mt-2 inline-flex min-h-[32px] items-center text-xs font-medium text-[#171717] underline underline-offset-4 hover:text-[#52525B]"
+                      >
+                        {isEn ? `Explore ${cardName} full meaning →` : `查看「${cardName}」完整牌义 →`}
+                      </Link>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <span className="font-bold text-[#52525B] block mb-0.5">
-                    {isEn ? '【Strategic Counsel】' : '【月度战略建议】'}
-                  </span>
-                  <p className="text-[#171717]">
-                    {isEn
-                      ? 'Anchor this month in deep self-honesty and strategic patience. Avoid rushing to monetize or finalize every emergent impulse. Build a solid foundation first and prioritize essential signal over noise.'
-                      : '将本月的重点放在深层价值的沉淀与自省上。不急于快速变现所有想法，而是先筑牢底盘，厘清主次轻重。'}
-                  </p>
-                </div>
-              </div>
-            </div>
+              );
+            })()
           ) : (
             <div>
               {(() => {
-                const phase = PHASES[activeTab as number];
+                const phase = phases[activeTab as number];
                 const card = weeklyCards[activeTab as number];
+                const evidence = getCardEvidence(card);
+                const cardName = isEn ? card.card.nameEn : card.card.nameZh;
+                const orientation = isEn
+                  ? (card.isReversed ? 'Reversed' : 'Upright')
+                  : (card.isReversed ? '逆位' : '正位');
                 return (
                   <div>
-                    <div className="pb-3 border-b border-[#E4E4E7] flex items-baseline justify-between">
+                    <div className="pb-3 border-b border-[#E4E4E7] flex items-baseline justify-between flex-wrap gap-2">
                       <div>
                         <span className="text-[11px] font-mono tracking-widest text-[#52525B] uppercase block">
-                          WEEKLY EVOLUTION · {isEn ? phase.timingEn : phase.timingZh}
+                          {isEn ? `SITE PERIOD LAYOUT · ${phase.timingEn}` : `本站月度时段位阶 · ${phase.timingZh}`}
                         </span>
                         <h3 className="font-serif font-black text-lg text-[#171717]">
-                          {isEn ? phase.nameEn : phase.nameZh} · {isEn ? card.card.nameEn : card.card.nameZh}（{isEn ? (card.isReversed ? 'Reversed' : 'Upright') : (card.isReversed ? '逆位' : '正位')}）
+                          {isEn
+                            ? `${phase.nameEn} · ${cardName} (${orientation})`
+                            : `${phase.nameZh} · ${cardName}（${orientation}）`}
                         </h3>
                       </div>
                       <span className="text-xs font-serif text-[#52525B]">
-                        {isEn ? phase.themeEn : phase.themeZh}
+                        {isEn ? `Site layout: ${phase.themeEn}` : `本站位阶定义：${phase.themeZh}`}
                       </span>
                     </div>
 
                     <div className="space-y-3 text-xs font-serif leading-relaxed text-[#171717] mt-4">
                       <div>
                         <span className="font-bold text-[#52525B] block mb-0.5">
-                          {isEn ? '【Phase Dynamics】' : '【阶段能量特征】'}
+                          {isEn ? 'Verified Card Meaning' : '【核验牌义】'}
                         </span>
-                        <p className="text-[#171717]">
-                          {getMeaning(card)}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="font-bold text-[#52525B] block mb-0.5">
-                          {isEn ? '【Weekly Focus】' : '【当周践行要点】'}
-                        </span>
-                        <p className="text-[#171717]">
-                          {isEn
-                            ? (activeTab === 0
-                                ? 'Set clear, manageable initial milestones. Travel light and protect mental bandwidth.'
-                                : activeTab === 1
-                                ? 'Expect minor operational friction. De-escalate emotional reactivity and focus on core facts.'
-                                : activeTab === 2
-                                ? 'Energy runs high. Tackle the toughest outstanding challenges and celebrate milestones.'
-                                : 'Simplify and subtract. Review key lessons and prepare cleanly for the next month.')
-                            : (activeTab === 0
-                                ? '适合立下清晰小目标，轻装上阵，不被琐事分散心神。'
-                                : activeTab === 1
-                                ? '可能遇到沟通或执行上的摩擦，保持情绪脱敏，专注于就事论事。'
-                                : activeTab === 2
-                                ? '能量高涨阶段，全力攻克此前积压的硬骨头，收获阶段性反馈。'
-                                : '主动做减法，复盘经验得失，为下个月的循环做好整备。')}
-                        </p>
+                        {evidence ? (
+                          <>
+                            <p className="text-[#171717]">
+                              {evidence.basisText}
+                            </p>
+                            <p className="mt-2 text-[11px] text-[#52525B]">
+                              {isEn ? 'Original source: ' : '原始文献依据：'}
+                              <a
+                                href={evidence.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[#171717] underline underline-offset-4 hover:text-[#52525B]"
+                              >
+                                {formatSourceLabel(evidence.sourceName, evidence.sourceRef)}
+                              </a>
+                            </p>
+                          </>
+                        ) : (
+                          <p className="text-[#52525B]">
+                            {isEn
+                              ? `No verified A. E. Waite source excerpt is currently available for ${cardName} (${orientation}).`
+                              : `暂无「${cardName}（${orientation}）」对应的 A. E. Waite 原始文献核验释义。`}
+                          </p>
+                        )}
+                        <Link
+                          href={`/${cardLang}/cards/${card.card.slug}`}
+                          className="mt-2 inline-flex min-h-[32px] items-center text-xs font-medium text-[#171717] underline underline-offset-4 hover:text-[#52525B]"
+                        >
+                          {isEn ? `Explore ${cardName} full meaning →` : `查看「${cardName}」完整牌义 →`}
+                        </Link>
                       </div>
                     </div>
                   </div>

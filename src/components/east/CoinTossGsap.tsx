@@ -8,11 +8,14 @@ import {
   IChingReading,
   tossCoins,
   buildReadingFromLines,
+  parseCoinTossLinesInput,
   lookupHexagramByLines,
   normalizeIChingReading
 } from '@/lib/metaphysics/iching';
 import {
   getCurrentLiuYaoTimeInfo,
+  parseLocalDateTimeInput,
+  BRANCH_ELEMENT,
   formatLineName,
   CHANG_SHENG_LABELS,
   getChangShengRow,
@@ -79,6 +82,8 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
   const [addHourNum, setAddHourNum] = useState<boolean>(false);
   const [threeNumMethod, setThreeNumMethod] = useState<1 | 2>(1);
   // 自选 6 爻（7=少阳, 8=少阴, 9=老阳, 6=老阴）
+  const [manualText, setManualText] = useState('');
+  const [castError, setCastError] = useState('');
   const [selfSums, setSelfSums] = useState<[number, number, number, number, number, number]>([7, 7, 7, 7, 7, 7]);
   const [showColor, setShowColor] = useState<boolean>(true);
   const [showMeihuaRef, setShowMeihuaRef] = useState<boolean>(false);
@@ -111,10 +116,11 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
     setRestoredMessages([]);
     const upperBits = builtLines.slice(3, 6).map((l) => (l.isYang ? 1 : 0));
     const lowerBits = builtLines.slice(0, 3).map((l) => (l.isYang ? 1 : 0));
-    const triMap: Record<string, number> = { '111': 1, '011': 2, '101': 3, '001': 4, '110': 5, '010': 6, '100': 7, '000': 8 };
-    const mov = builtLines.find((l) => l.isChanging)?.lineIndex ?? 1;
+    const triMap: Record<string, number> = { '111': 1, '110': 2, '101': 3, '100': 4, '011': 5, '010': 6, '001': 7, '000': 8 };
+    const moving = builtLines.filter((line) => line.isChanging);
+    const mov = moving.length === 1 ? moving[0].lineIndex : null;
     setMeihuaRef(
-      divineMeihua(question, 'hexagram', undefined, {
+      mov === null ? null : divineMeihua(question, 'hexagram', undefined, {
         hexagram: {
           upper: triMap[upperBits.join('')] ?? 1,
           lower: triMap[lowerBits.join('')] ?? 1,
@@ -126,8 +132,18 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
   };
 
   const handleDirectCast = () => {
-    const targetDate = customDateTime ? new Date(customDateTime) : new Date();
-    const validDate = Number.isNaN(targetDate.getTime()) ? new Date() : targetDate;
+    setCastError('');
+    let validDate = new Date();
+    if (castMode !== 'random') {
+      try {
+        const [date, time] = customDateTime.split('T');
+        if (!time) throw new Error('Missing time');
+        validDate = parseLocalDateTimeInput(date, time);
+      } catch {
+        setCastError(isEn ? 'Choose a valid local date and time.' : '请选择有效的本地日期与时间。');
+        return;
+      }
+    }
     const tInfo = getCurrentLiuYaoTimeInfo(validDate);
 
     if (castMode === 'random') {
@@ -140,8 +156,12 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
     }
 
     if (castMode === 'self') {
-      const selfLines = selfSums.map((s, idx) => makeLineFromSum(idx + 1, s));
-      applyCastLines(selfLines, tInfo);
+      try {
+        const selfLines = parseCoinTossLinesInput(manualText.trim() || selfSums.join(''));
+        applyCastLines(selfLines, tInfo);
+      } catch {
+        setCastError(isEn ? 'Enter six line values from 6 to 9, bottom to top.' : '请自初爻至上爻输入六个 6 至 9 的数字。');
+      }
       return;
     }
 
@@ -290,58 +310,18 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
   useEffect(() => {
     const rawParam = new URLSearchParams(window.location.search).get('lines');
     if (!rawParam) return;
-    const clean = rawParam.replace(/[^016789]/g, '');
-    if (clean.length !== 6) return;
-
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
       const curTime = getCurrentLiuYaoTimeInfo();
+      let presetLines: CoinTossLine[];
+      try {
+        presetLines = parseCoinTossLinesInput(rawParam, { allowBinary: true });
+      } catch {
+        setCastError(isEn ? 'Invalid six-line code in the link.' : '链接中的六爻编码无效。');
+        return;
+      }
       setTimeInfo(curTime);
-
-      const presetLines: CoinTossLine[] = clean.split('').map((ch, i) => {
-        let sum = 7;
-        let isYang = true;
-        let isChanging = false;
-        let changedYang = true;
-        let coins: [number, number, number] = [3, 2, 2];
-
-        if (ch === '6') {
-          sum = 6;
-          isYang = false;
-          isChanging = true;
-          changedYang = true;
-          coins = [2, 2, 2];
-        } else if (ch === '9') {
-          sum = 9;
-          isYang = true;
-          isChanging = true;
-          changedYang = false;
-          coins = [3, 3, 3];
-        } else if (ch === '8' || ch === '0') {
-          sum = 8;
-          isYang = false;
-          isChanging = false;
-          changedYang = false;
-          coins = [3, 3, 2];
-        } else {
-          // '7' or '1'
-          sum = 7;
-          isYang = true;
-          isChanging = false;
-          changedYang = true;
-          coins = [3, 2, 2];
-        }
-
-        return {
-          lineIndex: i + 1,
-          coins,
-          sum,
-          isYang,
-          isChanging,
-          changedYang
-        };
-      });
 
       const presetReading = buildReadingFromLines(presetLines, curTime);
       setLines(presetLines);
@@ -360,7 +340,7 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [onReadingReady]);
+  }, [onReadingReady, isEn]);
 
   // GSAP 掷币抛掷物理时间轴
   const handleCastNextLine = useCallback(() => {
@@ -440,6 +420,8 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
 
   // 重置起卦流程
   const handleReset = () => {
+    setManualText('');
+    setCastError('');
     setCurrentLine(0);
     setLines([]);
     setReading(null);
@@ -586,6 +568,8 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
         </div>
       </div>
 
+      {castError && <p role="alert" className="mb-3 text-sm">{castError}</p>}
+
       {/* 起卦方式 Tab（时间 / 两数 / 三数 / 自选 / 摇币 / 随机） */}
       <div className="w-full max-w-2xl mb-6 rounded-2xl bg-white border border-[#E4E4E7] p-4 shadow-2xs space-y-4">
         <div className="grid grid-cols-6 gap-1 rounded-xl bg-[#F4F4F5] p-1 text-xs">
@@ -616,7 +600,7 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
 
         {castMode !== 'toss' && (
           <div className="space-y-3 text-xs">
-            {(castMode === 'time' || castMode === 'two_num' || castMode === 'three_num') && (
+            {(castMode !== 'random') && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2">
                 <span className="text-[#52525B]">时间</span>
                 <input
@@ -662,6 +646,10 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
 
             {castMode === 'self' && (
               <div className="space-y-2.5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] p-4">
+                <label className="block space-y-1">
+                  <span>{isEn ? 'Enter six lines from bottom to top, or select below' : '从初爻向上输入六爻，或在下方逐爻选择'}</span>
+                  <input value={manualText} onChange={(event) => setManualText(event.target.value)} placeholder="978678" className="block w-full rounded-lg border px-2 py-1.5" />
+                </label>
                 {[5, 4, 3, 2, 1, 0].map((idx) => {
                   const s = selfSums[idx];
                   const isYang = s === 7 || s === 9;
@@ -679,6 +667,7 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
                         onClick={() => {
                           const next = [...selfSums] as typeof selfSums;
                           next[idx] = isYang ? (isMoving ? 6 : 8) : (isMoving ? 9 : 7);
+                          setManualText('');
                           setSelfSums(next);
                         }}
                         className="w-40 h-3.5 flex items-center justify-between cursor-pointer hover:opacity-80 transition-opacity"
@@ -697,6 +686,7 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
                         onClick={() => {
                           const next = [...selfSums] as typeof selfSums;
                           next[idx] = isYang ? (isMoving ? 7 : 9) : (isMoving ? 8 : 6);
+                          setManualText('');
                           setSelfSums(next);
                         }}
                         className={`px-2 py-0.5 text-[11px] rounded border cursor-pointer transition-colors ${
@@ -863,6 +853,7 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
                 <span>{timeInfo?.solarDate || '加载时空盘...'}</span>
               </span>
               <span>{timeInfo?.lunarDate}</span>
+              {timeInfo && <span>{isEn ? 'Month / Day' : '月建 / 日辰'} · {timeInfo.monthZhi}{BRANCH_ELEMENT[timeInfo.monthZhi]} / {timeInfo.dayZhi}{BRANCH_ELEMENT[timeInfo.dayZhi]}</span>}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#E4E4E7] text-[#171717]">
               <div className="flex flex-wrap items-center gap-3 font-serif text-sm">
@@ -1053,7 +1044,8 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
                         {/* 3. 本卦六亲纳干地支 + 空亡 */}
                         <div className="font-serif text-[12px] font-medium truncate" style={{ color: elColor }}>
                           {najiaDetail ? `${najiaDetail.relative}${najiaDetail.stem ?? ''}${najiaDetail.branch}` : '—'}
-                          {najiaDetail?.isKong && (
+                          {najiaDetail?.isYuePo && <span className="ml-1 text-[10px]">{isEn ? 'Clash' : '月破'}</span>}
+                          {(najiaDetail?.isXunKong ?? najiaDetail?.isKong) && (
                             <span className="ml-1 text-[10px] font-mono text-[#71717A]">空</span>
                           )}
                         </div>
@@ -1129,8 +1121,8 @@ export function CoinTossGsap({ onReadingReady, lang = 'zh' }: CoinTossGsapProps)
           {showMeihuaRef && meihuaRef && (
             <div className="p-3.5 rounded-xl bg-[#FAFAFA] border border-[#E4E4E7] text-xs space-y-1.5">
               <div className="flex items-center justify-between font-medium text-[#171717]">
-                <span>梅花体用参考：{meihuaRef.wuxingRelation.headlineZh}</span>
-                <span className="text-[11px] text-[#52525B]">{meihuaRef.wuxingRelation.levelZh}</span>
+                <span>梅花体用参考：{isEn ? meihuaRef.synthesis.headlineEn : meihuaRef.synthesis.headlineZh}</span>
+                <span className="text-[11px] text-[#52525B]">{isEn ? meihuaRef.synthesis.summaryEn : meihuaRef.synthesis.summaryZh}</span>
               </div>
               <div className="flex flex-wrap gap-3 text-[11px] text-[#52525B]">
                 <span>主：{meihuaRef.primaryHexagram.fullNameZh}</span>

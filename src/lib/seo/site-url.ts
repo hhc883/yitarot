@@ -12,3 +12,5 @@ export function getSiteUrl(): string {
   }
   return normalized;
 }
+
+export const SITE_URL = getSiteUrl();

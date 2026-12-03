@@ -1,3 +1,8 @@
+import {
+  analyzeLiuYaoV2,
+  buildLiuYaoV2System,
+  type AdjudicationBundle,
+} from '@/lib/kb-v2/liuyao';
 import { discardReadingModelCompletion } from '@/lib/llm/reading-usage';
 import {
   buildBaziEvidenceBundle,
@@ -20,7 +25,7 @@ import { IChingReading } from './iching';
 import { getActiveLiuYaoSkill } from './skills/registry';
 import { streamLLM } from '@/lib/llm/adapter';
 import { retrieveKnowledge } from '@/lib/kb/retriever';
-import { buildKnowledgeBlock, buildHexSnapshot, buildLiuYaoSystem } from '@/lib/kb/context-builder';
+import { buildHexSnapshot } from '@/lib/kb/context-builder';
 import { buildImagerySnapshot } from '@/lib/kb/concepts';
 import {
   analyzeBaziV2,
@@ -61,6 +66,7 @@ export interface CeziAiRequest {
 
 export interface LiuYaoStreamOptions {
   onKnowledge?: (bundle: KnowledgeBundle) => void;
+  onV2Bundle?: (bundle: AdjudicationBundle) => void;
 }
 
 export interface BaziStreamOptions {
@@ -553,6 +559,104 @@ ${imagery}`;
 }
 
 /**
+ * 基于 kb-v2 确定性事实与裁决证据包的本地五段式兜底报告
+ */
+export function generateLocalLiuYaoV2Report(
+  req: LiuYaoAiRequest,
+  bundle: AdjudicationBundle
+): string {
+  const { question, lang } = req;
+  const { facts, matchedOverrides, matchedRules, allEvidence, ontologySlice } = bundle;
+  const primaryRef = allEvidence[0] ? `[${allEvidence[0].ref}]` : '';
+  const yong = facts.yongShenAssessment;
+  const isEn = lang === 'en';
+
+  if (isEn) {
+    let verdict = 'Favorable';
+    if (yong.rating === 'critical_weak') verdict = 'Unfavorable';
+    else if (yong.rating === 'weak') verdict = 'Favorable with Obstacles';
+    else if (facts.patterns.includes('he-to-chong')) verdict = 'Smooth Start, Late Shift';
+    else if (facts.patterns.includes('chong-to-he') || facts.patterns.includes('tan-sheng-wang-ke')) {
+      verdict = 'Hard First, Smooth Later';
+    }
+
+    const bullets = allEvidence.slice(0, 4).map(
+      (ev) => `- ${ev.title} -> ${ev.modernGuidance} ([${ev.ref}])`
+    );
+
+    return `## 1. Verdict
+**${verdict}**. For "${question}" (${facts.route.topicLabelZh}), ${yong.summaryZh} ${primaryRef}
+
+## 2. Chart Evidence & Progression
+${bullets.join('\n')}
+
+## 3. Key Timing Window
+${allEvidence.find((e) => e.timingRule)?.timingRule ?? 'Monitor the day/month when the primary indicator fills void or meets support.'} ${primaryRef}
+
+## 4. Risk Signals
+Watch for adverse clashes or conquering branches targeting ${yong.primaryRelative}.
+
+## 5. Actionable Strategy (If… then…)
+- If key conditions align with ${yong.primaryRelative} support, then advance decisively;
+- If blocking patterns intensify, then adjust approach before committing resources.`;
+  }
+
+  let verdict: '成' | '不成' | '成而有阻' | '先难后易' | '先合后离' = '成';
+  if (facts.patterns.includes('he-to-chong')) {
+    verdict = '先合后离';
+  } else if (
+    facts.patterns.includes('tan-sheng-wang-ke') ||
+    facts.patterns.includes('ke-chu-feng-sheng') ||
+    facts.patterns.includes('chong-to-he')
+  ) {
+    verdict = '先难后易';
+  } else if (yong.rating === 'critical_weak') {
+    verdict = '不成';
+  } else if (yong.rating === 'weak' || facts.patterns.includes('xun-kong')) {
+    verdict = '成而有阻';
+  }
+
+  const evidenceBullets: string[] = [];
+  for (const ov of matchedOverrides.slice(0, 2)) {
+    evidenceBullets.push(`- 触发最高优特例「${ov.title}」 → ${ov.modernGuidance}（[${ov.ref}]）`);
+  }
+  for (const r of matchedRules.slice(0, 4 - evidenceBullets.length)) {
+    evidenceBullets.push(`- ${r.title} → ${r.modernGuidance}（[${r.ref}]）`);
+  }
+  if (evidenceBullets.length === 0) {
+    evidenceBullets.push(`- 主用神${yong.primaryRelative}综合评级 ${yong.rating} → ${yong.summaryZh}`);
+  }
+
+  const timingRule =
+    allEvidence.find((e) => e.timingRule)?.timingRule ??
+    '以用神临值、出空填实或冲开墓库之月日为关键节点。';
+
+  const riskLine =
+    facts.patternNotes[0] ??
+    `重点关注${yong.primaryRelative}是否遭遇月破、日克或忌神发动冲克；世应关系当前为「${facts.shiYingRelation}」。`;
+
+  return `## 一、核心结论
+**${verdict}**。针对「${question}」（${facts.route.topicLabelZh}），${yong.summaryZh}${primaryRef}
+
+## 二、盘面依据与演进
+${evidenceBullets.join('\n')}
+
+## 三、关键时间窗口（应期）
+${timingRule}${primaryRef}
+
+## 四、风险预警与翻盘信号
+${riskLine}${primaryRef}
+
+## 五、行动建议（若…则…）
+- 若在关键时间窗口内主用神得生扶或阻碍解除，则按计划推进落地；
+- 若出现忌神当令或关键条件受阻信号，则先控风险、补齐短板后再行决策。
+
+---
+
+${ontologySlice}`;
+}
+
+/**
  * 流式输出适配器
  */
 export async function* streamLiuYaoReading(
@@ -560,19 +664,17 @@ export async function* streamLiuYaoReading(
   options?: LiuYaoStreamOptions
 ): AsyncGenerator<string, void, unknown> {
   const activeSkill = getActiveLiuYaoSkill();
-  const bundle = retrieveKnowledge({ question: req.question, reading: req.reading, lang: req.lang === 'en' ? 'en' : 'zh' });
-  const { block } = buildKnowledgeBlock(bundle);
-  options?.onKnowledge?.(bundle);
+  const lang = req.lang === 'en' ? 'en' : 'zh';
+  const v2Bundle = analyzeLiuYaoV2(req.question, req.reading);
+  options?.onV2Bundle?.(v2Bundle);
 
-  const systemInstruction = buildLiuYaoSystem({
-    lang: req.lang === 'en' ? 'en' : 'zh',
+  const systemInstruction = buildLiuYaoV2System({
+    lang,
     skillInstruction: activeSkill.systemInstruction,
-    snapshot: buildHexSnapshot(req.reading, req.lang === 'en' ? 'en' : 'zh'),
-    block,
-    yongShenNote: `用神判定：${bundle.yongShen.reason}`,
-    imageryNote: req.lang === 'en' ? undefined : buildImagerySnapshot(req.reading, bundle.yongShen.primary),
+    hexSnapshot: buildHexSnapshot(req.reading, lang),
+    bundle: v2Bundle,
   });
-  const userPrompt = buildLiuYaoUserPrompt(req, req.lang === 'en' ? 'en' : 'zh');
+  const userPrompt = buildLiuYaoUserPrompt(req, lang);
 
   try {
     yield* streamLLM({
@@ -582,11 +684,11 @@ export async function* streamLiuYaoReading(
     });
     return;
   } catch (err) {
-    console.warn('大模型调用受限，切换内置引擎:', err);
+    console.warn('大模型调用受限，切换内置 v2 引擎:', err);
   }
 
-  // 本地专家引擎流式输出
-  const fullText = generateLocalLiuYaoReport(req, bundle);
+  // 本地 v2 专家引擎流式输出
+  const fullText = generateLocalLiuYaoV2Report(req, v2Bundle);
   const parts = fullText.split(/(?<=\n|。|！|？|：|；|\*\*)/);
   for (const p of parts) {
     yield p;
@@ -595,7 +697,7 @@ export async function* streamLiuYaoReading(
 }
 
 /**
- * 八字命理流式输出适配器
+ * 八字命理 v2 流式输出适配器
  */
 const BAZI_SELECTION_MAX_CHARS = 2000;
 

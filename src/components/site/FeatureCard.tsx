@@ -1,40 +1,76 @@
 import React from 'react';
 import Link from 'next/link';
-import { ArrowRight } from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 
-interface FeatureCardProps {
+export interface FeatureCardProps {
   href: string;
-  icon: LucideIcon;
-  titleEn: string;
-  titleZh: string;
+  icon: React.ReactNode;
+  title: string;
+  subtitle?: string;
   desc: string;
   action: string;
+  prefetch?: boolean;
 }
 
 /**
- * 东 / 西 Landing 的功能卡：白底 + 细浅灰边框 + 线性小图标 + 英文大标题 + 中文小标题 + 白话描述。
- * 悬停只做边框加深 + 轻阴影。
+ * 东 / 西专厅工具入口卡：
+ * - 产品工具卡结构：左方章图章（56px）+ 标题与中英文副名 → 简短说明 → 底部对齐的操作标签与圆形箭头
+ * - 浅灰壳/白章标准卡
+ * - 整卡为单一 <Link>，focus-visible 明确，无 JS 亦可完整阅读与交互
  */
-export function FeatureCard({ href, icon: Icon, titleEn, titleZh, desc, action }: FeatureCardProps) {
+export function FeatureCard({
+  href,
+  icon,
+  title,
+  subtitle,
+  desc,
+  action,
+  prefetch
+}: FeatureCardProps) {
   return (
     <Link
       href={href}
-      className="group flex h-full min-h-[224px] flex-col rounded-[14px] border border-line bg-white p-7 transition-[border-color,box-shadow] duration-300 hover:border-ink/20 hover:shadow-[0_24px_50px_-40px_rgba(10,10,10,0.4)]"
+      prefetch={prefetch}
+      data-tool-card=""
+      className="group relative flex h-full flex-col rounded-xl border border-[#D4D4D8] bg-[#F8F8F8] p-5 text-[#171717] shadow-[0_1px_2px_rgba(23,23,23,0.04)] transition-[border-color,background-color,box-shadow] duration-200 hover:border-[#A1A1AA] hover:bg-white hover:shadow-[0_10px_24px_-16px_rgba(23,23,23,0.16)] active:scale-[0.995] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#171717] sm:p-6"
     >
-      <span className="flex h-10 w-10 items-center justify-center rounded-full border border-line text-ink">
-        <Icon className="h-[18px] w-[18px]" strokeWidth={1.4} aria-hidden="true" />
-      </span>
+      <div className="flex items-center gap-4">
+        <span
+          data-tool-stamp=""
+          aria-hidden="true"
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#D4D4D8] bg-white text-[#171717] shadow-[0_1px_2px_rgba(23,23,23,0.04)] transition-transform duration-200 ease-out group-hover:[transform:translateY(-2px)] motion-reduce:transition-none motion-reduce:group-hover:[transform:none] [[data-gsap-motion=true]_&]:transition-none [[data-gsap-motion=true]_&]:group-hover:[transform:none]"
+        >
+          {icon}
+        </span>
 
-      <h3 className="mt-6 text-[16.5px] font-semibold leading-snug tracking-[-0.005em] text-ink">{titleEn}</h3>
-      <p className="mt-1 text-[12.5px] tracking-[0.02em] text-whisper">{titleZh}</p>
+        <div className="min-w-0 flex-1">
+          <h3 className="font-serif text-[17px] font-medium leading-snug tracking-tight text-[#171717] break-words">
+            {title}
+          </h3>
+          {subtitle && (
+            <p className="mt-1 text-[12px] leading-snug tracking-wide text-[#52525B] break-words">
+              {subtitle}
+            </p>
+          )}
+        </div>
+      </div>
 
-      <p className="mt-4 text-[13.5px] leading-[1.65] text-soft">{desc}</p>
+      <p className="mt-4 mb-5 text-[13.5px] leading-[1.6] text-[#52525B]">
+        {desc}
+      </p>
 
-      <span className="mt-auto flex items-center gap-1.5 pt-8 text-[12px] text-ink">
-        <span>{action}</span>
-        <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-      </span>
+      <div className="mt-auto flex items-center justify-between gap-3 border-t border-[#E4E4E7] pt-4">
+        <span className="text-[13px] font-medium text-[#171717]">
+          {action}
+        </span>
+        <span
+          data-tool-arrow=""
+          aria-hidden="true"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#D4D4D8] bg-white text-[#171717] transition-transform duration-200 ease-out group-hover:[transform:translate(3px,-3px)] motion-reduce:transition-none motion-reduce:group-hover:[transform:none] [[data-gsap-motion=true]_&]:transition-none [[data-gsap-motion=true]_&]:group-hover:[transform:none]"
+        >
+          <ArrowUpRight className="h-4 w-4" strokeWidth={1.75} />
+        </span>
+      </div>
     </Link>
   );
 }
