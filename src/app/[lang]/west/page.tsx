@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import { TarotArtwork } from '@/components/tarot/TarotArtwork';
 import type { Metadata } from 'next';
 import { CONTAINER } from '@/components/site/constants';
 import { FeatureCard } from '@/components/site/FeatureCard';
@@ -45,7 +45,7 @@ export async function generateMetadata({
  * - 西方标题「塔罗 / Tarot」
  * - 主「抽一张牌 / Draw one card」直达 /{lang}/draw?count=1（实心主按钮）
  * - 次入口「牌阵」直达 /{lang}/spreads、「牌义」直达 /{lang}/cards
- * - 静态视觉：复用本地太阳牌 WebP（/cards/major-arcana/the-sun.webp），保留牌图本色
+ * - 静态视觉：复用本地太阳牌 WebP，保留牌图本色
  * - 其余既有塔罗工具与解读入口完整保留并可直达
  */
 export default async function WestLandingPage({ params }: { params: Promise<{ lang: string }> }) {
@@ -231,13 +231,11 @@ export default async function WestLandingPage({ params }: { params: Promise<{ la
                 aria-label={isEn ? 'The Sun Tarot Card' : '太阳牌'}
               >
                 <div className="relative aspect-[2/3] w-[110px] sm:w-[130px] overflow-hidden rounded-sm border border-[#E4E4E7] bg-white shadow-xs">
-                  <Image
-                    src="/cards/major-arcana/the-sun.webp"
-                    alt={isEn ? 'The Sun — Rider-Waite tarot card' : '太阳 — 经典韦特塔罗牌'}
-                    fill
-                    sizes="(max-width: 640px) 110px, 130px"
-                    className="object-cover"
-                    priority
+                  <TarotArtwork
+                    slug="the-sun"
+                    alt={isEn ? 'The Sun — Akashic Eye tarot card' : '太阳 — 阿卡西之眼塔罗牌'}
+                    sizes="(max-width: 639px) 110px, 130px"
+                    className="absolute inset-0 h-full w-full object-contain"
                   />
                 </div>
                 <span className="mt-4 text-[12px] tracking-[0.16em] text-[#52525B]">

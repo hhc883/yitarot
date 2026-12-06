@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import Image from 'next/image';
+import { TarotArtwork } from '@/components/tarot/TarotArtwork';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { Sparkles } from 'lucide-react';
-import { getCardBySlug, getCardImageUrl } from '@/lib/tarot/deck';
+import { getCardBySlug } from '@/lib/tarot/deck';
 
 gsap.registerPlugin(useGSAP);
 
@@ -58,7 +58,6 @@ export function HeroFloatingCards({ lang = 'zh' }: { lang?: string }) {
   const [activeInsight, setActiveInsight] = useState(
     isEn ? HERO_CARDS[1].insightEn : HERO_CARDS[1].insightZh
   );
-  const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
 
   // 预先获取卡牌元数据
   const cardsData = HERO_CARDS.map(item => {
@@ -100,9 +99,6 @@ export function HeroFloatingCards({ lang = 'zh' }: { lang?: string }) {
       >
         {cardsData.map((item, idx) => {
           const isActive = activeCardIndex === idx;
-          const imageSrc = imgErrors[item.slug]
-            ? getCardImageUrl(item.card, 'png')
-            : getCardImageUrl(item.card, 'webp');
 
           return (
             <div
@@ -126,14 +122,11 @@ export function HeroFloatingCards({ lang = 'zh' }: { lang?: string }) {
             >
               {/* 卡牌插画核心展示区 */}
               <div className="relative w-full flex-1 rounded-xl overflow-hidden border border-[#E4E4E7] bg-[#F5F5F6] p-0.5">
-                <Image
-                  src={imageSrc}
+                <TarotArtwork
+                  slug={item.slug}
                   alt={isEn ? item.card.nameEn : `${item.card.nameZh} (${item.card.nameEn})`}
-                  fill
                   sizes="(max-width: 640px) 150px, 200px"
-                  className="object-cover rounded-lg transition-transform duration-500 group-hover:scale-104"
-                  onError={() => setImgErrors(prev => ({ ...prev, [item.slug]: true }))}
-                  priority={idx === 1}
+                  className="absolute inset-0 h-full w-full object-contain rounded-lg transition-transform duration-500 group-hover:scale-104"
                 />
 
                 {/* 温润微光 */}

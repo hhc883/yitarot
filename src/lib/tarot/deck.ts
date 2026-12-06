@@ -2388,21 +2388,6 @@ export const TAROT_DECK: TarotCardData[] = [
 }
 ];
 
-// 22 张大阿卡纳 Slug 集合（用于路径计算）
-export const MAJOR_ARCANA_SLUGS = new Set([
-  'the-fool', 'the-magician', 'the-high-priestess', 'the-empress', 'the-emperor',
-  'the-hierophant', 'the-lovers', 'the-chariot', 'strength', 'the-hermit',
-  'wheel-of-fortune', 'justice', 'the-hanged-man', 'death', 'temperance',
-  'the-devil', 'the-tower', 'the-star', 'the-moon', 'the-sun', 'judgement', 'the-world'
-]);
-
-// 获取卡牌的高清真实图片路径 (支持 webp 优化格式与 png 原图格式)
-export function getCardImageUrl(cardOrSlug: TarotCardData | string, format: 'webp' | 'png' = 'webp'): string {
-  const slug = typeof cardOrSlug === 'string' ? cardOrSlug : cardOrSlug.slug;
-  const dir = MAJOR_ARCANA_SLUGS.has(slug) ? 'major-arcana' : 'minor-arcana';
-  return '/cards/' + dir + '/' + slug + '.' + format;
-}
-
 // 辅助检索方法
 export function getCardById(id: string): TarotCardData | undefined {
   return TAROT_DECK.find(c => c.id === id);

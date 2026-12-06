@@ -1,8 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import Image from 'next/image';
-import { TarotCardData, getCardImageUrl } from '@/lib/tarot/deck';
+import type { TarotCardData } from '@/lib/tarot/deck';
+import { TarotArtwork } from './TarotArtwork';
 import { getLocalizedCardDetailEn } from '@/lib/tarot/card-detail-en';
 
 interface TarotCardViewProps {
@@ -11,6 +10,7 @@ interface TarotCardViewProps {
   isFlipped?: boolean; // false = back visible, true = front visible
   size?: 'sm' | 'md' | 'lg' | 'xl';
   onFlip?: () => void;
+  eager?: boolean;
   className?: string;
   showDetails?: boolean;
   lang?: 'zh' | 'en';
@@ -22,12 +22,13 @@ export function TarotCardView({
   isFlipped = true,
   size = 'md',
   onFlip,
+  eager,
   className = '',
   showDetails = true,
   lang = 'zh'
 }: TarotCardViewProps) {
   const isEn = lang === 'en';
-  // 尺寸映射 (保持 2:3 黄金比例)
+  // Size the image to the card frame and keep the deck's original aspect ratio.
   const sizeClasses = {
     sm: 'w-24 h-38 text-xs',
     md: 'w-36 h-58 text-sm',
@@ -35,8 +36,7 @@ export function TarotCardView({
     xl: 'w-64 h-100 text-lg'
   }[size];
 
-  const imageSrc = getCardImageUrl(card, 'webp');
-  const [imgError, setImgError] = useState(false);
+  const artworkSizes = { sm: '82px', md: '130px', lg: '178px', xl: '242px' }[size];
 
   return (
     <div
@@ -58,13 +58,12 @@ export function TarotCardView({
               isReversed ? 'rotate-180' : ''
             }`}
           >
-            <Image
-              src={imgError ? getCardImageUrl(card, 'png') : imageSrc}
+            <TarotArtwork
+              slug={card.slug}
               alt={isEn ? card.nameEn : `${card.nameZh} (${card.nameEn})`}
-              fill
-              sizes="(max-width: 640px) 150px, (max-width: 1024px) 240px, 320px"
-              className="object-cover"
-              onError={() => setImgError(true)}
+              sizes={artworkSizes}
+              eager={eager}
+              className="absolute inset-0 h-full w-full object-contain"
             />
 
             {/* 温润光层 */}

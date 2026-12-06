@@ -1,13 +1,13 @@
 import React from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import { TarotArtwork } from '@/components/tarot/TarotArtwork';
 import { CONTAINER } from './constants';
 import { HexagramGraphic } from './HexagramGraphic';
 import './HomeMotion.css';
 
 /**
  * 第 2 屏：双入口（服务端组件）
- * - 两张对等浅灰白专题入口卡，保留六爻矢量图与 /cards/major-arcana/the-sun.webp
+ * - 两张对等浅灰白专题入口卡，保留六爻矢量图与太阳牌
  * - 390×844 手机：紧凑图文行上下排列，从 #portals 抵达无需额外拖动即可见两主 CTA；320px 可正常换行
  * - 桌面：双栏并列，带更宽的图形舞台与底部对齐的 CTA
  * - 保留 /{lang}/east、/{lang}/west 及下方 /{lang}/fortune/daily、/{lang}/blog 独立链接与 prefetch={false}
@@ -73,12 +73,10 @@ export function PortalEntry({ lang = 'zh' }: { lang?: string }) {
                 className="yitatro-home-portal-stage-west flex w-[72px] h-[88px] sm:w-[96px] sm:h-[112px] md:w-full md:h-[210px] lg:h-[230px] shrink-0 items-center justify-center rounded-xl border border-[#E4E4E7]/80 bg-white"
               >
                 <div className="yitatro-home-portal-art flex items-center justify-center">
-                  <Image
-                    src="/cards/major-arcana/the-sun.webp"
+                  <TarotArtwork
+                    slug="the-sun"
                     alt={isEn ? 'The Sun Tarot Card' : '太阳塔罗牌'}
-                    width={84}
-                    height={130}
-                    sizes="(max-width: 640px) 46px, (max-width: 768px) 58px, 108px"
+                    sizes="(max-width: 639px) 46px, (max-width: 767px) 58px, (max-width: 1023px) 96px, 106px"
                     className="w-[46px] sm:w-[58px] md:w-[96px] lg:w-[106px] aspect-[84/130] h-auto rounded-sm object-contain border border-[#E4E4E7]/80 shadow-xs"
                   />
                 </div>

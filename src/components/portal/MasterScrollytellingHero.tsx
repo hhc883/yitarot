@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import Image from 'next/image';
+import { TarotArtwork } from '@/components/tarot/TarotArtwork';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
@@ -285,7 +285,7 @@ export function MasterScrollytellingHero({ lang = 'zh' }: MasterScrollytellingHe
               </div>
             </div>
 
-            {/* 西方代表：韦特命运之轮立体卡 */}
+            {/* 西方代表：命运之轮立体卡 */}
             <div
               ref={heroTarotRef}
               className="w-34 h-54 sm:w-46 sm:h-72 rounded-3xl bg-white ring-2 ring-[#E4E4E7] p-2.5 sm:p-3 shadow-2xl flex flex-col justify-between text-[#171717] overflow-hidden"
@@ -297,13 +297,11 @@ export function MasterScrollytellingHero({ lang = 'zh' }: MasterScrollytellingHe
 
               {/* 核心真实塔罗插画 */}
               <div className="relative my-1 flex-1 w-full rounded-xl overflow-hidden border border-[#E4E4E7] shadow-inner bg-[#F5F5F6]">
-                <Image
-                  src="/cards/major-arcana/wheel-of-fortune.webp"
+                <TarotArtwork
+                  slug="wheel-of-fortune"
                   alt="Wheel of Fortune"
-                  fill
                   sizes="(max-width: 640px) 140px, 200px"
-                  className="object-cover"
-                  priority
+                  className="absolute inset-0 h-full w-full object-contain"
                 />
                 <div className="absolute inset-0 pointer-events-none bg-gradient-to-tr from-black/5 via-transparent to-white/10" />
               </div>

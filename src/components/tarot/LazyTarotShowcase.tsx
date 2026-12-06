@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import Image from 'next/image';
+import { TarotArtwork } from '@/components/tarot/TarotArtwork';
 import { ArrowRight, Sparkles } from 'lucide-react';
 
 const HeroFloatingCards = dynamic(
@@ -25,30 +25,27 @@ function HeroCardsPlaceholder({ lang = 'zh' }: { lang?: string }) {
     >
       <div className="relative flex items-center justify-center -space-x-8 mb-6">
         <div className="relative w-24 h-40 sm:w-28 sm:h-44 rounded-xl border border-[#E4E4E7] overflow-hidden shadow-sm -rotate-12 bg-[#F5F5F6]">
-          <Image
-            src="/cards/major-arcana/the-lovers.webp"
+          <TarotArtwork
+            slug="the-lovers"
             alt={isEn ? 'The Lovers' : '恋人'}
-            fill
             sizes="120px"
-            className="object-cover"
+            className="absolute inset-0 h-full w-full object-contain"
           />
         </div>
         <div className="relative w-28 h-44 sm:w-32 sm:h-48 rounded-xl border border-[#E4E4E7] overflow-hidden shadow-md z-10 bg-[#F5F5F6]">
-          <Image
-            src="/cards/major-arcana/the-star.webp"
+          <TarotArtwork
+            slug="the-star"
             alt={isEn ? 'The Star' : '星星'}
-            fill
             sizes="140px"
-            className="object-cover"
+            className="absolute inset-0 h-full w-full object-contain"
           />
         </div>
         <div className="relative w-24 h-40 sm:w-28 sm:h-44 rounded-xl border border-[#E4E4E7] overflow-hidden shadow-sm rotate-12 bg-[#F5F5F6]">
-          <Image
-            src="/cards/major-arcana/the-sun.webp"
+          <TarotArtwork
+            slug="the-sun"
             alt={isEn ? 'The Sun' : '太阳'}
-            fill
             sizes="120px"
-            className="object-cover"
+            className="absolute inset-0 h-full w-full object-contain"
           />
         </div>
       </div>
@@ -77,12 +74,11 @@ function DailyDrawPlaceholder({ lang = 'zh' }: { lang?: string }) {
     >
       <div className="flex flex-col items-center shrink-0">
         <div className="relative w-28 h-48 sm:w-32 sm:h-56 rounded-2xl border border-[#E4E4E7] overflow-hidden shadow-md bg-[#F5F5F6]">
-          <Image
-            src="/cards/major-arcana/the-sun.webp"
+          <TarotArtwork
+            slug="the-sun"
             alt={isEn ? 'The Sun (Daily Card)' : '太阳（今日心念）'}
-            fill
             sizes="140px"
-            className="object-cover"
+            className="absolute inset-0 h-full w-full object-contain"
           />
         </div>
       </div>

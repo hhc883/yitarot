@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getAllCards, getCardBySlug } from '@/lib/tarot/deck';
+import { getCardArtworkUrl } from '@/lib/tarot/artwork';
 import { getTarotEvidence, type TarotEvidence } from '@/lib/tarot/waite-basis';
 import { TarotCardView } from '@/components/tarot/TarotCardView';
 import { JsonLd } from '@/components/seo/JsonLd';
@@ -256,7 +257,7 @@ export default async function CardDetailPage({
         ? `${cardName} Upright & Reversed Tarot Meaning (Rider-Waite)`
         : `${cardName} 正位与逆位牌义参考（韦特塔罗）`,
       description: sourcedSummary,
-      image: `${siteUrl}/cards/${card.arcana === 'major' ? 'major-arcana' : 'minor-arcana'}/${card.slug}.webp`,
+      image: `${siteUrl}${getCardArtworkUrl(card.slug)}`,
       author: {
         '@type': 'Organization',
         name: 'YiTatro',
@@ -322,12 +323,13 @@ export default async function CardDetailPage({
             isReversed={false}
             isFlipped={true}
             size="xl"
+            eager
             showDetails={false}
             className="mb-4"
             lang={lang}
           />
           <p className="text-xs text-zinc-500 leading-normal">
-            {isEn ? 'Upright card illustration' : '正位牌面'}
+            {isEn ? 'Akashic Eye artwork by Aecate & Maylie' : '阿卡西之眼牌图 · Aecate & Maylie'}
           </p>
 
           <div className="mt-6 w-full pt-4 border-t border-zinc-200 flex flex-col gap-2">
